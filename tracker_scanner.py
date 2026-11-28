@@ -141,6 +141,24 @@ def fetch_group_members(group_id, max_members=None, delay=0.6, verbose=False, st
             )
     return members
 
+def filter_group_source_members(members, source):
+    """Apply a groupSources entry's optional minRank/roles filters to fetched members."""
+    min_rank = int(source.get("minRank", 0) or 0)
+    allowed_roles = set(source.get("roles") or [])
+    out = []
+    for member in members:
+        try:
+            rank = int(member.get("rank") or 0)
+        except (TypeError, ValueError):
+            rank = 0
+        if rank < min_rank:
+            continue
+        if allowed_roles and member.get("role") not in allowed_roles:
+            continue
+        out.append(member)
+    return out
+
+
 def load_tracker_config(tracker_id, return_settings=False):
     p = Path("config/trackers.yaml")
     if not p.exists():
@@ -243,6 +261,28 @@ def tracker_main_logic():
             print(f"Tracker {args.tracker or group_id}: fetching group {group_id}", file=sys.stderr)
         group_members = fetch_group_members(group_id, max_members=args.max_members, delay=0.6, verbose=verbose, strict=True)
         all_members.extend(group_members)
+    # Additional groups contribute to the same roster (e.g. a QA team tracked alongside the
+    # Admin group). Each source is filtered by its optional minRank/roles before unioning.
+    for source in getattr(args, "_group_sources", []) or []:
+        try:
+            source_group_id = int(source["groupId"])
+        except (KeyError, TypeError, ValueError):
+            print(f"Ignoring groupSources entry without a valid groupId: {source!r}", file=sys.stderr)
+            continue
+        if group_id is not None and source_group_id == int(group_id):
+            continue
+        if verbose:
+            print(f"Tracker {args.tracker or group_id}: fetching groupSource {source_group_id}", file=sys.stderr)
+        source_members = fetch_group_members(
+            source_group_id,
+            max_members=args.max_members,
+            delay=0.6,
+            verbose=verbose,
+            strict=True,
+        )
+        source_members = filter_group_source_members(source_members, source)
+        group_members.extend(source_members)
+        all_members.extend(source_members)
     file_ids=[]
     if ids_file and Path(ids_file).exists():
         file_ids = load_user_ids(ids_file)
@@ -440,6 +480,8 @@ def tracker_main_logic():
     group_url = f"https://www.roblox.com/communities/{group_id}/" if group_id else ""
     meta={
         "groupId": meta_group,
+        "groupSources": [int(src["groupId"]) for src in (getattr(args, "_group_sources", []) or [])
+                         if isinstance(src, dict) and str(src.get("groupId", "")).isdigit()],
         "groupUrl": group_url,
         "targetPlaceId": place_id,
         "targetUniverseId": universe,

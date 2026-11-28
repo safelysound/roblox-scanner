@@ -27,7 +27,7 @@ from pathlib import Path
 import requests
 import yaml
 
-from tracker_scanner import fetch_group_members
+from tracker_scanner import fetch_group_members, filter_group_source_members
 from developer_scanner import (
     DEFAULT_GAME_NAME,
     DEFAULT_PLACE_ID,
@@ -427,6 +427,7 @@ def fresh_state():
         "updated": 0,
         "members": [],
         "members_ts": 0,
+        "members_sig": None,
         "followers": {},
         "followers_accts": [],
         "followers_ts": 0,
@@ -446,6 +447,7 @@ def load_state(path, target_sig=None, target_ids=None, shard=0, shards=1, grace=
         st.setdefault("followers_ts", 0)
         st.setdefault("members", [])
         st.setdefault("members_ts", 0)
+        st.setdefault("members_sig", None)
     except (OSError, ValueError):
         LOAD_INFO.update(result="none (fresh start)", age=None)
         st = fresh_state()
@@ -465,6 +467,7 @@ def load_state(path, target_sig=None, target_ids=None, shard=0, shards=1, grace=
         fresh = fresh_state()
         fresh["members"] = st.get("members", [])
         fresh["members_ts"] = st.get("members_ts", 0)
+        fresh["members_sig"] = st.get("members_sig")
         fresh["followers"] = st.get("followers", {})
         fresh["followers_accts"] = st.get("followers_accts", [])
         fresh["followers_ts"] = st.get("followers_ts", 0)
@@ -727,6 +730,23 @@ def parse_color(c):
     return c if isinstance(c, int) else int(str(c).lstrip("#"), 16)
 
 
+def roster_signature(tracker):
+    """Stable signature of the configured roster sources, used to invalidate the member cache."""
+    sources = []
+    for source in tracker.get("groupSources") or []:
+        try:
+            gid = int(source["groupId"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        sources.append({
+            "groupId": gid,
+            "minRank": int(source.get("minRank", 0) or 0),
+            "roles": sorted(source.get("roles") or []),
+        })
+    return json.dumps({"groupId": int(tracker["groupId"]), "groupSources": sources},
+                      sort_keys=True, separators=(",", ":"))
+
+
 def resolve_ids(tracker, st, shard=0, shards=1):
     """Return full deduplicated user list, filtered deterministically to `uid % shards == shard`."""
     ids = []
@@ -737,6 +757,7 @@ def resolve_ids(tracker, st, shard=0, shards=1):
     if tracker.get("groupId"):
         gid = int(tracker["groupId"])
         prev = list(st.get("members") or [])
+        sig = roster_signature(tracker)
         expected = None
         try:
             rg = requests.get(f"https://groups.roblox.com/v1/groups/{gid}", timeout=8, headers={"User-Agent": UA})
@@ -745,18 +766,40 @@ def resolve_ids(tracker, st, shard=0, shards=1):
         except Exception:
             pass
         cache_complete = (not expected) or len(prev) >= expected * 0.9
-        if prev and cache_complete and time.time() - st.get("members_ts", 0) < MEMBERS_TTL:
+        cache_fresh = time.time() - st.get("members_ts", 0) < MEMBERS_TTL
+        if prev and cache_complete and cache_fresh and st.get("members_sig") == sig:
             ids.extend(prev)
         else:
             if prev and not cache_complete:
                 log(f"cached member list looks truncated ({len(prev)} < {expected}), re-fetching full group {gid}")
-            members = fetch_group_members(gid)
-            fetched = [m["userId"] for m in members if m.get("userId")]
-            is_complete = fetched and ((not expected and len(fetched) >= len(prev) * 0.9) or (expected and len(fetched) >= expected * 0.9))
+            if prev and st.get("members_sig") != sig:
+                log("roster sources changed (members_sig mismatch); refreshing group membership")
+            fetched = []
+            try:
+                members = fetch_group_members(gid, strict=True)
+                fetched = [int(m["userId"]) for m in members if m.get("userId")]
+                for source in tracker.get("groupSources") or []:
+                    try:
+                        source_gid = int(source["groupId"])
+                    except (KeyError, TypeError, ValueError):
+                        log(f"ignoring groupSources entry without a valid groupId: {source!r}")
+                        continue
+                    if source_gid == gid:
+                        continue
+                    source_members = fetch_group_members(source_gid, strict=True)
+                    source_members = filter_group_source_members(source_members, source)
+                    fetched.extend(int(m["userId"]) for m in source_members if m.get("userId"))
+                fetched = list(dict.fromkeys(fetched))
+            except Exception as exc:  # noqa: BLE001
+                # Strict group fetches raise instead of returning a truncated roster. Keep the
+                # previous complete list and retry; never silently drop a whole source group.
+                log(f"group roster refresh failed ({type(exc).__name__}: {exc}); keeping {len(prev)} cached members")
+                fetched = []
+            is_complete = bool(fetched) and (not expected or len(fetched) >= expected * 0.9)
             if is_complete:
-                st["members"], st["members_ts"] = fetched, time.time()
+                st["members"], st["members_ts"], st["members_sig"] = fetched, time.time(), sig
                 ids.extend(fetched)
-                log(f"fetched {len(fetched)} group members")
+                log(f"fetched {len(fetched)} group members across all roster sources")
             elif fetched:
                 merged = list(dict.fromkeys(prev + fetched))
                 st["members"] = merged

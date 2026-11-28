@@ -123,6 +123,37 @@ class TestFastNotifier(unittest.TestCase):
             )
             self.assertEqual(set(ready), {501, 502})
 
+    def test_resolve_ids_includes_group_sources_and_invalidates_cache(self):
+        tracker = {
+            "groupId": 100,
+            "groupSources": [{"groupId": 200, "minRank": 1}],
+        }
+        groups = {
+            100: [{"userId": 1, "rank": 1}, {"userId": 2, "rank": 1}],
+            200: [{"userId": 3, "rank": 1}, {"userId": 4, "rank": 0}],
+            300: [{"userId": 5, "rank": 1}],
+        }
+
+        def fake_members(gid, **kwargs):
+            return list(groups[int(gid)])
+
+        meta = FakeResponse(200, {"memberCount": 2})
+        st = jn.fresh_state()
+        with patch.object(jn, "fetch_group_members", side_effect=fake_members), \
+             patch.object(jn.requests, "get", return_value=meta):
+            self.assertEqual(jn.resolve_ids(tracker, st, shard=0, shards=1), [1, 2, 3])
+            self.assertEqual(st["members"], [1, 2, 3])
+            self.assertEqual(st["members_sig"], jn.roster_signature(tracker))
+
+            # Same sources and fresh cache: no network fetch at all.
+            st["members_ts"] = time.time()
+            with patch.object(jn, "fetch_group_members", side_effect=AssertionError("unexpected refetch")):
+                self.assertEqual(jn.resolve_ids(tracker, st, shard=0, shards=1), [1, 2, 3])
+
+            # Adding a source changes the signature and forces an immediate refresh.
+            tracker["groupSources"].append({"groupId": 300, "minRank": 1})
+            self.assertEqual(jn.resolve_ids(tracker, st, shard=0, shards=1), [1, 2, 3, 5])
+
     def test_load_state_clamps_only_after_a_missed_tick(self):
         # A normal run loads state seconds old, but a skipped tick must not turn every continuous
         # player into a "returning" join and ping the whole roster.
