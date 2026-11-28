@@ -1,0 +1,89 @@
+name: Follow one (temporary)
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  follow:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      ROBLOX_COOKIE: ${{ secrets.ROBLOX_COOKIE }}
+      ROBLOSECURITY: ${{ secrets.ROBLOSECURITY }}
+      ROBLOSECURITY_1: ${{ secrets.ROBLOSECURITY_1 }}
+      ROBLOSECURITY_2: ${{ secrets.ROBLOSECURITY_2 }}
+      ROBLOSECURITY_3: ${{ secrets.ROBLOSECURITY_3 }}
+      ROBLOSECURITY_4: ${{ secrets.ROBLOSECURITY_4 }}
+      ROBLOSECURITY_5: ${{ secrets.ROBLOSECURITY_5 }}
+      ROBLOSECURITY_6: ${{ secrets.ROBLOSECURITY_6 }}
+      ROBLOSECURITY_7: ${{ secrets.ROBLOSECURITY_7 }}
+      ROBLOSECURITY_8: ${{ secrets.ROBLOSECURITY_8 }}
+      ROBLOSECURITY_9: ${{ secrets.ROBLOSECURITY_9 }}
+      ROBLOSECURITY_10: ${{ secrets.ROBLOSECURITY_10 }}
+      ROBLOSECURITY_11: ${{ secrets.ROBLOSECURITY_11 }}
+      ROBLOSECURITY_12: ${{ secrets.ROBLOSECURITY_12 }}
+      ROBLOSECURITY_13: ${{ secrets.ROBLOSECURITY_13 }}
+      ROBLOSECURITY_14: ${{ secrets.ROBLOSECURITY_14 }}
+      ROBLOSECURITY_15: ${{ secrets.ROBLOSECURITY_15 }}
+      ROBLOSECURITY_16: ${{ secrets.ROBLOSECURITY_16 }}
+      ROBLOSECURITY_17: ${{ secrets.ROBLOSECURITY_17 }}
+      ROBLOSECURITY_18: ${{ secrets.ROBLOSECURITY_18 }}
+      ROBLOSECURITY_19: ${{ secrets.ROBLOSECURITY_19 }}
+      ROBLOSECURITY_20: ${{ secrets.ROBLOSECURITY_20 }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.11'
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: Follow and observe
+        run: |
+          python - <<'PY'
+          import json, sys, time, requests
+          sys.path.insert(0, '.')
+          from follow_unknown import get_all_cookies, get_csrf, follow_one
+          from developer_scanner import _get_my_id, _get_followings
+          UID = 1984844849
+          pool = get_all_cookies()
+          result = {}
+          # Follow using the first account that succeeds, oldest/verified first.
+          for key, ck in pool:
+              s = requests.Session()
+              s.headers.update({'User-Agent':'Mozilla/5.0','Referer':'https://www.roblox.com/',
+                                'Origin':'https://www.roblox.com','Content-Type':'application/json',
+                                'Accept':'application/json'})
+              s.cookies.set('.ROBLOSECURITY', ck, domain='.roblox.com')
+              tok = get_csrf(s)
+              if tok: s.headers['x-csrf-token'] = tok
+              status, code, msg = follow_one(s, UID)
+              result['follow'] = {'account': key, 'status': status, 'code': code, 'msg': msg[:200]}
+              if status in ('ok','already'):
+                  break
+          time.sleep(8)
+          result['accounts'] = []
+          for key, ck in pool:
+              h = {'User-Agent':'Mozilla/5.0','Content-Type':'application/json',
+                   'Cookie': f'.ROBLOSECURITY={ck}'}
+              row = {'account': key}
+              try:
+                  mid = _get_my_id(h)
+                  f = set(_get_followings(mid, h)) if mid else set()
+                  row['follows_target'] = UID in f
+              except Exception as e:
+                  row['follow_error'] = type(e).__name__
+              try:
+                  r = requests.post('https://presence.roblox.com/v1/presence/users',
+                                    json={'userIds':[UID]}, headers=h, timeout=15)
+                  row['presence_status'] = r.status_code
+                  try: pres = (r.json().get('userPresences') or [{}])[0]
+                  except Exception: pres = {}
+                  row['presence'] = {k: pres.get(k) for k in
+                      ('userPresenceType','placeId','rootPlaceId','universeId','gameId','lastLocation') if k in pres}
+              except Exception as e:
+                  row['presence_error'] = type(e).__name__
+              result['accounts'].append(row)
+          print('::notice title=Follow result 1984844849::' + json.dumps(result, separators=(',', ':'))[:60000])
+          print(json.dumps(result, indent=2))
+          PY
