@@ -7,7 +7,7 @@ permissions:
 jobs:
   follow:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     env:
       ROBLOX_COOKIE: ${{ secrets.ROBLOX_COOKIE }}
       ROBLOSECURITY: ${{ secrets.ROBLOSECURITY }}
@@ -47,26 +47,31 @@ jobs:
           from developer_scanner import _get_my_id, _get_followings
           UID = 1984844849
           pool = get_all_cookies()
-          result = {}
-          # Follow using the first account that succeeds, oldest/verified first.
-          for key, ck in pool:
-              s = requests.Session()
-              s.headers.update({'User-Agent':'Mozilla/5.0','Referer':'https://www.roblox.com/',
-                                'Origin':'https://www.roblox.com','Content-Type':'application/json',
-                                'Accept':'application/json'})
-              s.cookies.set('.ROBLOSECURITY', ck, domain='.roblox.com')
-              tok = get_csrf(s)
-              if tok: s.headers['x-csrf-token'] = tok
+          result = {'attempts': []}
+          key, ck = pool[0]
+          s = requests.Session()
+          s.headers.update({'User-Agent':'Mozilla/5.0','Referer':'https://www.roblox.com/',
+                            'Origin':'https://www.roblox.com','Content-Type':'application/json',
+                            'Accept':'application/json'})
+          s.cookies.set('.ROBLOSECURITY', ck, domain='.roblox.com')
+          tok = get_csrf(s)
+          if tok: s.headers['x-csrf-token'] = tok
+          for attempt in range(4):
               status, code, msg = follow_one(s, UID)
-              result['follow'] = {'account': key, 'status': status, 'code': code, 'msg': msg[:200]}
+              result['attempts'].append({'account':key,'try':attempt+1,'status':status,'code':code,'msg':msg[:160]})
               if status in ('ok','already'):
+                  result['ok'] = True
                   break
-          time.sleep(8)
+              if status == 'retry':
+                  time.sleep(max(int(code), 62))
+              else:
+                  time.sleep(10)
+          time.sleep(10)
           result['accounts'] = []
-          for key, ck in pool:
+          for key2, ck2 in pool:
               h = {'User-Agent':'Mozilla/5.0','Content-Type':'application/json',
-                   'Cookie': f'.ROBLOSECURITY={ck}'}
-              row = {'account': key}
+                   'Cookie': f'.ROBLOSECURITY={ck2}'}
+              row = {'account': key2}
               try:
                   mid = _get_my_id(h)
                   f = set(_get_followings(mid, h)) if mid else set()
