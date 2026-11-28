@@ -1,0 +1,78 @@
+name: User audit (temporary)
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      ROBLOX_COOKIE: ${{ secrets.ROBLOX_COOKIE }}
+      ROBLOSECURITY: ${{ secrets.ROBLOSECURITY }}
+      ROBLOSECURITY_1: ${{ secrets.ROBLOSECURITY_1 }}
+      ROBLOSECURITY_2: ${{ secrets.ROBLOSECURITY_2 }}
+      ROBLOSECURITY_3: ${{ secrets.ROBLOSECURITY_3 }}
+      ROBLOSECURITY_4: ${{ secrets.ROBLOSECURITY_4 }}
+      ROBLOSECURITY_5: ${{ secrets.ROBLOSECURITY_5 }}
+      ROBLOSECURITY_6: ${{ secrets.ROBLOSECURITY_6 }}
+      ROBLOSECURITY_7: ${{ secrets.ROBLOSECURITY_7 }}
+      ROBLOSECURITY_8: ${{ secrets.ROBLOSECURITY_8 }}
+      ROBLOSECURITY_9: ${{ secrets.ROBLOSECURITY_9 }}
+      ROBLOSECURITY_10: ${{ secrets.ROBLOSECURITY_10 }}
+      ROBLOSECURITY_11: ${{ secrets.ROBLOSECURITY_11 }}
+      ROBLOSECURITY_12: ${{ secrets.ROBLOSECURITY_12 }}
+      ROBLOSECURITY_13: ${{ secrets.ROBLOSECURITY_13 }}
+      ROBLOSECURITY_14: ${{ secrets.ROBLOSECURITY_14 }}
+      ROBLOSECURITY_15: ${{ secrets.ROBLOSECURITY_15 }}
+      ROBLOSECURITY_16: ${{ secrets.ROBLOSECURITY_16 }}
+      ROBLOSECURITY_17: ${{ secrets.ROBLOSECURITY_17 }}
+      ROBLOSECURITY_18: ${{ secrets.ROBLOSECURITY_18 }}
+      ROBLOSECURITY_19: ${{ secrets.ROBLOSECURITY_19 }}
+      ROBLOSECURITY_20: ${{ secrets.ROBLOSECURITY_20 }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.11'
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: Inspect user 1984844849
+        run: |
+          python - <<'PY'
+          import json, sys, requests
+          sys.path.insert(0, '.')
+          from developer_scanner import _get_all_cookies, _get_my_id, _get_followings
+          UID = 1984844849
+          out = {'userId': UID, 'accounts': [], 'followed_by': []}
+          for key, ck in _get_all_cookies():
+              h = {'User-Agent': 'Mozilla/5.0', 'Content-Type': 'application/json',
+                   'Cookie': f'.ROBLOSECURITY={ck}'}
+              row = {'account': key}
+              try:
+                  mid = _get_my_id(h)
+                  row['my_id'] = mid
+                  f = set(_get_followings(mid, h)) if mid else set()
+                  row['follows_target'] = UID in f
+                  if UID in f:
+                      out['followed_by'].append(key)
+              except Exception as e:
+                  row['follow_error'] = type(e).__name__
+              try:
+                  r = requests.post('https://presence.roblox.com/v1/presence/users',
+                                    json={'userIds': [UID]}, headers=h, timeout=15)
+                  row['presence_status'] = r.status_code
+                  try:
+                      pres = (r.json().get('userPresences') or [{}])[0]
+                  except Exception:
+                      pres = {}
+                  row['presence'] = {k: pres.get(k) for k in
+                      ('userPresenceType','placeId','rootPlaceId','universeId','gameId',
+                       'lastLocation','lastOnline','userPresenceType') if k in pres}
+              except Exception as e:
+                  row['presence_error'] = type(e).__name__
+              out['accounts'].append(row)
+          print('::notice title=User 1984844849::' + json.dumps(out, separators=(',', ':'))[:60000])
+          print(json.dumps(out, indent=2))
+          PY
