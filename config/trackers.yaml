@@ -7,6 +7,8 @@
 #   name           embed title (also selects the "nobody in-game" wording)
 #   groupId        Roblox group to scan            \  at least one of
 #   idsFile        file of user IDs, one per line  /  groupId / idsFile
+#   groupSources   additional groups whose members join this tracker's roster
+#                  (optional minRank/roles filters per entry)
 #   extraIds       extra user IDs to include even if not in the group
 #   shards         how many parallel scan jobs (default 1; use 3 for big groups)
 #   color          embed color (hex)
@@ -26,6 +28,9 @@ trackers:
   - id: admin
     name: Admin Tracker
     groupId: 1200769
+    groupSources:
+      - groupId: 3055661   # Valiant Community QA Team — all members
+        minRank: 1
     shards: 3
     color: "#305778"
     emoji: "<:roblox:1551329066337050754>"
