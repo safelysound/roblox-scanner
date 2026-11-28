@@ -1,0 +1,93 @@
+name: Unknown audit (temporary)
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      ROBLOX_COOKIE: ${{ secrets.ROBLOX_COOKIE }}
+      ROBLOSECURITY: ${{ secrets.ROBLOSECURITY }}
+      ROBLOSECURITY_1: ${{ secrets.ROBLOSECURITY_1 }}
+      ROBLOSECURITY_2: ${{ secrets.ROBLOSECURITY_2 }}
+      ROBLOSECURITY_3: ${{ secrets.ROBLOSECURITY_3 }}
+      ROBLOSECURITY_4: ${{ secrets.ROBLOSECURITY_4 }}
+      ROBLOSECURITY_5: ${{ secrets.ROBLOSECURITY_5 }}
+      ROBLOSECURITY_6: ${{ secrets.ROBLOSECURITY_6 }}
+      ROBLOSECURITY_7: ${{ secrets.ROBLOSECURITY_7 }}
+      ROBLOSECURITY_8: ${{ secrets.ROBLOSECURITY_8 }}
+      ROBLOSECURITY_9: ${{ secrets.ROBLOSECURITY_9 }}
+      ROBLOSECURITY_10: ${{ secrets.ROBLOSECURITY_10 }}
+      ROBLOSECURITY_11: ${{ secrets.ROBLOSECURITY_11 }}
+      ROBLOSECURITY_12: ${{ secrets.ROBLOSECURITY_12 }}
+      ROBLOSECURITY_13: ${{ secrets.ROBLOSECURITY_13 }}
+      ROBLOSECURITY_14: ${{ secrets.ROBLOSECURITY_14 }}
+      ROBLOSECURITY_15: ${{ secrets.ROBLOSECURITY_15 }}
+      ROBLOSECURITY_16: ${{ secrets.ROBLOSECURITY_16 }}
+      ROBLOSECURITY_17: ${{ secrets.ROBLOSECURITY_17 }}
+      ROBLOSECURITY_18: ${{ secrets.ROBLOSECURITY_18 }}
+      ROBLOSECURITY_19: ${{ secrets.ROBLOSECURITY_19 }}
+      ROBLOSECURITY_20: ${{ secrets.ROBLOSECURITY_20 }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.11'
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: Classify Official Group unknowns
+        run: |
+          python - <<'PY'
+          import json, sys, time
+          sys.path.insert(0, '.')
+          from developer_scanner import _get_all_cookies, _get_my_id, _get_followings, fetch_presences
+          from tracker_scanner import fetch_group_members
+          GROUP = 1200769
+          members = fetch_group_members(GROUP, strict=True)
+          members = [m for m in members if m.get('userId')]
+          followings = set()
+          for key, ck in _get_all_cookies():
+              hdr = {'Cookie': f'.ROBLOSECURITY={ck}'}
+              try:
+                  mid = _get_my_id(hdr)
+                  if mid:
+                      followings |= set(_get_followings(mid, hdr))
+              except Exception:
+                  pass
+          ids = [int(m['userId']) for m in members]
+          presences = fetch_presences(ids)
+          unknown = []
+          hidden_ingame = 0
+          for m in members:
+              uid = int(m['userId'])
+              p = presences.get(uid) or {}
+              ptype = p.get('userPresenceType')
+              pid = p.get('placeId') or p.get('rootPlaceId')
+              univ = p.get('universeId')
+              if ptype == 2 and not pid and not univ:
+                  hidden_ingame += 1
+                  if uid not in followings:
+                      unknown.append({
+                          'userId': uid,
+                          'username': m.get('username'),
+                          'displayName': m.get('displayName'),
+                          'rank': m.get('rank'),
+                          'role': m.get('role'),
+                          'gameId': p.get('gameId'),
+                      })
+          unknown.sort(key=lambda u: (str(u.get('username') or '').lower()))
+          summary = {
+              'group': GROUP,
+              'members': len(members),
+              'presence_answered': len(presences),
+              'followed_ids': len(followings),
+              'hidden_ingame': hidden_ingame,
+              'unknown_count': len(unknown),
+              'unknown': unknown,
+          }
+          print('::notice title=Official Group unknowns::' + json.dumps(summary, separators=(',', ':'))[:60000])
+          print(json.dumps(summary, indent=2))
+          PY
