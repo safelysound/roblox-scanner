@@ -4,8 +4,8 @@ High-speed parallel streaming Discord join notifier for Roblox Tracker channels.
 
 Architecture & latency optimizations:
   - Sharded horizontal scaling (--shard / --shards): deterministic `uid % shards == shard` partitioning
-    across multiple GitHub Actions runners so each runner stays well below Roblox's ~60 req/min/IP window
-    while sweeping thousands of members every few seconds with near-zero 429s.
+    across multiple GitHub Actions runners, with process-wide burst-free pacing targeting 54 presence
+    starts/minute below the observed ~60 req/min/IP window. Actual sweep latency depends on coverage.
   - Direct follower routing + sweeper specialization: maps followed users directly to the exact pool
     account that follows them (cached hourly in state) so Pass 1 returns both `placeId` and `gameId`
     immediately, while zero-follow accounts sweep unfollowed users concurrently across 6 worker threads.
@@ -61,11 +61,43 @@ def log(*a):
 
 # ---------------------------------------------------------------- presence
 
-# Shared per-runner IP rate-limit gate: Roblox presence.roblox.com enforces 60 req / 60s per runner IP
-# across ALL cookies simultaneously, so immediately failing over across 11 other cookies on a 429 just
-# fires 11 more instant 429s instead of letting the runner IP's 5s sliding sub-window refill once.
-_IP_GATE_LOCK = threading.Lock()
-_IP_BLOCKED_UNTIL = 0.0
+class PresencePacer:
+    """Process-wide, burst-free admission across cookies, workers, and retries.
+
+    Target 54 starts/minute, leaving headroom below the observed ~60/minute
+    runner-IP ceiling. Other processes sharing an egress IP are not coordinated.
+    Monotonic time avoids wall-clock changes affecting pacing or cooldowns.
+    """
+
+    def __init__(self, interval=60.0 / 54, clock=None, sleep=None):
+        self.interval = interval
+        self.clock = clock or time.monotonic
+        self.sleep = sleep or time.sleep
+        self.lock = threading.Lock()
+        self.next_start = 0.0
+        self.blocked_until = 0.0
+
+    def acquire(self):
+        while True:
+            with self.lock:
+                now = self.clock()
+                # Do not bypass long server cooldowns or tie workers up indefinitely.
+                if self.blocked_until - now > PAUSE_MAX_WAIT:
+                    return False
+                wait = max(self.next_start, self.blocked_until) - now
+                if wait <= 0:
+                    self.next_start = now + self.interval
+                    return True
+            self.sleep(wait)
+            # Recheck under lock: another worker or a fresh 429 may have moved
+            # admission forward while this worker slept. No queued burst slots.
+
+    def defer(self, seconds):
+        with self.lock:
+            self.blocked_until = max(self.blocked_until, self.clock() + seconds)
+
+
+_PRESENCE_PACER = PresencePacer()
 
 
 class Account:
@@ -108,12 +140,10 @@ class Account:
 
     def presence(self, ids):
         """Presence dicts for ids, or None if the request failed."""
-        global _IP_BLOCKED_UNTIL
         sess = self._get_session()
         for attempt in range(3):
-            now_gate = time.time()
-            if _IP_BLOCKED_UNTIL > now_gate and _IP_BLOCKED_UNTIL - now_gate <= PAUSE_MAX_WAIT:
-                time.sleep(_IP_BLOCKED_UNTIL - now_gate)
+            if not _PRESENCE_PACER.acquire():
+                return None
             hdr = {"x-csrf-token": self.csrf} if self.csrf else {}
             with self._lock:
                 self.requests += 1
@@ -135,12 +165,12 @@ class Account:
             if r.status_code == 429:
                 try:
                     wait = float(r.headers.get("retry-after", 5))
-                except ValueError:
+                    if not 0 <= wait < float("inf"):
+                        wait = 5.0
+                except (ValueError, TypeError):
                     wait = 5.0
                 until = time.time() + wait + 0.15
-                with _IP_GATE_LOCK:
-                    if until > _IP_BLOCKED_UNTIL:
-                        _IP_BLOCKED_UNTIL = until
+                _PRESENCE_PACER.defer(wait + 0.15)
                 with self._lock:
                     self.limited.append(wait)
                 if attempt == 0 and wait <= PAUSE_MAX_WAIT:
