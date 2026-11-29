@@ -297,10 +297,28 @@ def poll(
             for i in range(0, len(uids), PRESENCE_BATCH_SIZE):
                 tasks.append((va, (acct_offset + idx_k) % len(live), uids[i:i + PRESENCE_BATCH_SIZE]))
 
-        # 2) Unfollowed public batches distributed across sweeper ring
+        # Fill spare slots in routed requests with unpinned users before creating
+        # extra public-only requests. These users have no required viewer; pinned
+        # users never move off their designated account. Rotate the fill order so
+        # one account does not monopolize public checks across successive polls.
+        public_pos = 0
+        if tasks and unpinned_ids:
+            fill_start = (poll_no + acct_offset) % len(tasks)
+            for offset in range(len(tasks)):
+                task_idx = (fill_start + offset) % len(tasks)
+                primary, fb_idx, batch = tasks[task_idx]
+                take = min(PRESENCE_BATCH_SIZE - len(batch), len(unpinned_ids) - public_pos)
+                if take:
+                    tasks[task_idx] = (primary, fb_idx, batch + unpinned_ids[public_pos:public_pos + take])
+                    public_pos += take
+                if public_pos == len(unpinned_ids):
+                    break
+
+        # Remaining public batches still rotate across the sweeper ring.
+        remaining_public = unpinned_ids[public_pos:]
         ring_start = (poll_no + acct_offset) % len(sweepers)
-        for j, i in enumerate(range(0, len(unpinned_ids), PRESENCE_BATCH_SIZE)):
-            batch = unpinned_ids[i:i + PRESENCE_BATCH_SIZE]
+        for j, i in enumerate(range(0, len(remaining_public), PRESENCE_BATCH_SIZE)):
+            batch = remaining_public[i:i + PRESENCE_BATCH_SIZE]
             primary = sweepers[(ring_start + j) % len(sweepers)]
             tasks.append((primary, (acct_offset + j) % len(live), batch))
 
