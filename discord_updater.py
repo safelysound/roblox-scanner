@@ -146,28 +146,15 @@ def _format_player_lines(data: dict, emoji: str = ROBLOX_EMOJI, any_game=None) -
             filtered.append(u)
 
     def sort_key(u):
-        is_following = bool(u.get("isFollowing"))
-        ptype = u.get("presenceType")
+        # Unknowns always follow every visible player, even if detected more
+        # recently. Follow status and game names must not override recency.
+        unknown = not _is_target_visible(u)
         try:
-            ptype_int = int(ptype) if ptype is not None else None
-        except Exception:
-            ptype_int = None
-        is_visible = _is_target_visible(u)
-        if is_visible and not is_following and ptype_int == 2:
-            prio = 0
-        elif is_visible and is_following:
-            prio = 1
-        elif is_visible and ptype_int == 0 and is_following:
-            prio = 1
-        elif is_visible:
-            prio = 0
-        else:
-            prio = 2
+            detected = max(0, int(u.get("detectedJoining") or 0))
+        except (TypeError, ValueError, OverflowError):
+            detected = 0
         name = (u.get("displayName") or u.get("username") or "").lower()
-        if any_game:
-            game = (u.get("gameName") or u.get("lastLocation") or "").lower()
-            return (prio, game, name)
-        return (prio, name)
+        return (unknown, -detected, name, str(u.get("userId") or ""))
 
     filtered = sorted(filtered, key=sort_key)
 
