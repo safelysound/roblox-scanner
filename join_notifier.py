@@ -4,8 +4,8 @@ High-speed parallel streaming Discord join notifier for Roblox Tracker channels.
 
 Architecture & latency optimizations:
   - Sharded horizontal scaling (--shard / --shards): deterministic `uid % shards == shard` partitioning
-    across multiple GitHub Actions runners so each runner stays well below Roblox's ~60 req/min/IP window
-    while sweeping thousands of members every few seconds with near-zero 429s.
+    across multiple GitHub Actions runners, with process-wide burst-free pacing targeting 54 presence
+    starts/minute below the observed ~60 req/min/IP window. Actual sweep latency depends on coverage.
   - Direct follower routing + sweeper specialization: maps followed users directly to the exact pool
     account that follows them (cached hourly in state) so Pass 1 returns both `placeId` and `gameId`
     immediately, while zero-follow accounts sweep unfollowed users concurrently across 6 worker threads.
@@ -27,7 +27,7 @@ from pathlib import Path
 import requests
 import yaml
 
-from tracker_scanner import fetch_group_members
+from tracker_scanner import fetch_group_members, filter_group_source_members
 from developer_scanner import (
     DEFAULT_GAME_NAME,
     DEFAULT_PLACE_ID,
@@ -61,11 +61,43 @@ def log(*a):
 
 # ---------------------------------------------------------------- presence
 
-# Shared per-runner IP rate-limit gate: Roblox presence.roblox.com enforces 60 req / 60s per runner IP
-# across ALL cookies simultaneously, so immediately failing over across 11 other cookies on a 429 just
-# fires 11 more instant 429s instead of letting the runner IP's 5s sliding sub-window refill once.
-_IP_GATE_LOCK = threading.Lock()
-_IP_BLOCKED_UNTIL = 0.0
+class PresencePacer:
+    """Process-wide, burst-free admission across cookies, workers, and retries.
+
+    Target 54 starts/minute, leaving headroom below the observed ~60/minute
+    runner-IP ceiling. Other processes sharing an egress IP are not coordinated.
+    Monotonic time avoids wall-clock changes affecting pacing or cooldowns.
+    """
+
+    def __init__(self, interval=60.0 / 54, clock=None, sleep=None):
+        self.interval = interval
+        self.clock = clock or time.monotonic
+        self.sleep = sleep or time.sleep
+        self.lock = threading.Lock()
+        self.next_start = 0.0
+        self.blocked_until = 0.0
+
+    def acquire(self):
+        while True:
+            with self.lock:
+                now = self.clock()
+                # Do not bypass long server cooldowns or tie workers up indefinitely.
+                if self.blocked_until - now > PAUSE_MAX_WAIT:
+                    return False
+                wait = max(self.next_start, self.blocked_until) - now
+                if wait <= 0:
+                    self.next_start = now + self.interval
+                    return True
+            self.sleep(wait)
+            # Recheck under lock: another worker or a fresh 429 may have moved
+            # admission forward while this worker slept. No queued burst slots.
+
+    def defer(self, seconds):
+        with self.lock:
+            self.blocked_until = max(self.blocked_until, self.clock() + seconds)
+
+
+_PRESENCE_PACER = PresencePacer()
 
 
 class Account:
@@ -108,12 +140,10 @@ class Account:
 
     def presence(self, ids):
         """Presence dicts for ids, or None if the request failed."""
-        global _IP_BLOCKED_UNTIL
         sess = self._get_session()
         for attempt in range(3):
-            now_gate = time.time()
-            if _IP_BLOCKED_UNTIL > now_gate and _IP_BLOCKED_UNTIL - now_gate <= PAUSE_MAX_WAIT:
-                time.sleep(_IP_BLOCKED_UNTIL - now_gate)
+            if not _PRESENCE_PACER.acquire():
+                return None
             hdr = {"x-csrf-token": self.csrf} if self.csrf else {}
             with self._lock:
                 self.requests += 1
@@ -135,12 +165,12 @@ class Account:
             if r.status_code == 429:
                 try:
                     wait = float(r.headers.get("retry-after", 5))
-                except ValueError:
+                    if not 0 <= wait < float("inf"):
+                        wait = 5.0
+                except (ValueError, TypeError):
                     wait = 5.0
                 until = time.time() + wait + 0.15
-                with _IP_GATE_LOCK:
-                    if until > _IP_BLOCKED_UNTIL:
-                        _IP_BLOCKED_UNTIL = until
+                _PRESENCE_PACER.defer(wait + 0.15)
                 with self._lock:
                     self.limited.append(wait)
                 if attempt == 0 and wait <= PAUSE_MAX_WAIT:
@@ -167,7 +197,9 @@ def _rank(p):
     if not p:
         return 0
     r = 1 if p.get("userPresenceType") == 2 else 0
-    if p.get("placeId") or p.get("rootPlaceId"):
+    # Count universeId too: a record that reveals the universe but not the place is still more
+    # informative than a fully hidden one, and must outrank it when merging accounts' answers.
+    if p.get("placeId") or p.get("rootPlaceId") or p.get("universeId"):
         r += 2
     if p.get("gameId"):
         r += 4
@@ -425,13 +457,14 @@ def fresh_state():
         "updated": 0,
         "members": [],
         "members_ts": 0,
+        "members_sig": None,
         "followers": {},
         "followers_accts": [],
         "followers_ts": 0,
     }
 
 
-def load_state(path, target_sig=None, target_ids=None, shard=0, shards=1):
+def load_state(path, target_sig=None, target_ids=None, shard=0, shards=1, grace=180):
     """Load persisted state, pruning to `target_ids` on target change and to `uid % shards == shard`."""
     try:
         st = json.loads(Path(path).read_text(encoding="utf-8"))
@@ -444,6 +477,7 @@ def load_state(path, target_sig=None, target_ids=None, shard=0, shards=1):
         st.setdefault("followers_ts", 0)
         st.setdefault("members", [])
         st.setdefault("members_ts", 0)
+        st.setdefault("members_sig", None)
     except (OSError, ValueError):
         LOAD_INFO.update(result="none (fresh start)", age=None)
         st = fresh_state()
@@ -452,13 +486,18 @@ def load_state(path, target_sig=None, target_ids=None, shard=0, shards=1):
         return st, False
 
     age = time.time() - st.get("updated", 0)
-    if age > STATE_MAX_STALE or st.get("shards") != shards:
-        reason = "STALE (reseeded silently)" if age > STATE_MAX_STALE else f"SHARDS {st.get('shards')}->{shards} (reseeded silently)"
+    prev_shards = st.get("shards")
+    # State written before sharding existed has no "shards" key. Treat that as a legacy
+    # single-shard state and migrate it (pruning below) instead of silently re-seeding,
+    # which would lose the in-game baseline and re-announce everyone already playing.
+    if age > STATE_MAX_STALE or (prev_shards is not None and prev_shards != shards):
+        reason = "STALE (reseeded silently)" if age > STATE_MAX_STALE else f"SHARDS {prev_shards}->{shards} (reseeded silently)"
         log(f"state {reason}")
         LOAD_INFO.update(result=reason, age=age)
         fresh = fresh_state()
         fresh["members"] = st.get("members", [])
         fresh["members_ts"] = st.get("members_ts", 0)
+        fresh["members_sig"] = st.get("members_sig")
         fresh["followers"] = st.get("followers", {})
         fresh["followers_accts"] = st.get("followers_accts", [])
         fresh["followers_ts"] = st.get("followers_ts", 0)
@@ -467,6 +506,7 @@ def load_state(path, target_sig=None, target_ids=None, shard=0, shards=1):
         return fresh, False
 
     LOAD_INFO.update(result="loaded", age=age)
+    st["shards"] = shards  # persist the migrated/confirmed shard count
     now = time.time()
     prev_target = st.get("target")
     if target_sig and prev_target != target_sig:
@@ -477,8 +517,20 @@ def load_state(path, target_sig=None, target_ids=None, shard=0, shards=1):
         st["last_place"] = {uid: p for uid, p in st["last_place"].items() if uid in keep}
         st["target"] = target_sig
         log(f"target changed ({prev_target} -> {target_sig}): retained {len(keep)} matching session(s)")
-    else:
-        st["hunt"] = {uid: now for uid in st["hunt"]}
+    # Do NOT refresh every `hunt` timestamp to `now` here.  A user is stamped every sweep they
+    # are actually seen, so a continuously-in-game user already has a timestamp from the end of
+    # the previous run.  Rewriting them here made every previously-seen admin look "seen 15s ago"
+    # even after being offline for hours, so `detect()` could never take its `now - last > grace`
+    # branch and returning users were silently treated as never having left.
+    #
+    # Exception: if the previous run is older than `grace` (a skipped/late scheduler tick), clamp
+    # the loaded timestamps into the last grace/2 seconds once.  Without this, a single missed
+    # tick would make every continuous player look like a returning join and cause a mass ping.
+    # Normal 5-minute cadence loads state at age ~15-30s, so this does not run day to day.
+    if age > grace:
+        floor = now - grace / 2
+        st["hunt"] = {uid: max(t, floor) for uid, t in st["hunt"].items()}
+        log(f"state gap {age:.0f}s > grace {grace}s: clamped last-seen times to avoid false rejoins")
     return st, True
 
 
@@ -512,7 +564,10 @@ def detect(st, in_hunt, now, seeded, grace, wait_for_job, immediate_no_job=None,
                 st["last_place"][uid] = place
             continue
         same_place = (not place or not prev_place or place == prev_place)
-        if job and prev_job and job == prev_job and same_place:
+        # Same server ID is only proof of a continuing session while we have seen the user
+        # recently.  If they disappeared for longer than the grace window, this is a rejoin into
+        # the same (still-alive) server and should produce an alert rather than being ignored.
+        if job and prev_job and job == prev_job and same_place and last is not None and now - last <= grace:
             if place:
                 st["last_place"][uid] = place
             continue
@@ -705,6 +760,23 @@ def parse_color(c):
     return c if isinstance(c, int) else int(str(c).lstrip("#"), 16)
 
 
+def roster_signature(tracker):
+    """Stable signature of the configured roster sources, used to invalidate the member cache."""
+    sources = []
+    for source in tracker.get("groupSources") or []:
+        try:
+            gid = int(source["groupId"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        sources.append({
+            "groupId": gid,
+            "minRank": int(source.get("minRank", 0) or 0),
+            "roles": sorted(source.get("roles") or []),
+        })
+    return json.dumps({"groupId": int(tracker["groupId"]), "groupSources": sources},
+                      sort_keys=True, separators=(",", ":"))
+
+
 def resolve_ids(tracker, st, shard=0, shards=1):
     """Return full deduplicated user list, filtered deterministically to `uid % shards == shard`."""
     ids = []
@@ -715,6 +787,7 @@ def resolve_ids(tracker, st, shard=0, shards=1):
     if tracker.get("groupId"):
         gid = int(tracker["groupId"])
         prev = list(st.get("members") or [])
+        sig = roster_signature(tracker)
         expected = None
         try:
             rg = requests.get(f"https://groups.roblox.com/v1/groups/{gid}", timeout=8, headers={"User-Agent": UA})
@@ -723,18 +796,40 @@ def resolve_ids(tracker, st, shard=0, shards=1):
         except Exception:
             pass
         cache_complete = (not expected) or len(prev) >= expected * 0.9
-        if prev and cache_complete and time.time() - st.get("members_ts", 0) < MEMBERS_TTL:
+        cache_fresh = time.time() - st.get("members_ts", 0) < MEMBERS_TTL
+        if prev and cache_complete and cache_fresh and st.get("members_sig") == sig:
             ids.extend(prev)
         else:
             if prev and not cache_complete:
                 log(f"cached member list looks truncated ({len(prev)} < {expected}), re-fetching full group {gid}")
-            members = fetch_group_members(gid)
-            fetched = [m["userId"] for m in members if m.get("userId")]
-            is_complete = fetched and ((not expected and len(fetched) >= len(prev) * 0.9) or (expected and len(fetched) >= expected * 0.9))
+            if prev and st.get("members_sig") != sig:
+                log("roster sources changed (members_sig mismatch); refreshing group membership")
+            fetched = []
+            try:
+                members = fetch_group_members(gid, strict=True)
+                fetched = [int(m["userId"]) for m in members if m.get("userId")]
+                for source in tracker.get("groupSources") or []:
+                    try:
+                        source_gid = int(source["groupId"])
+                    except (KeyError, TypeError, ValueError):
+                        log(f"ignoring groupSources entry without a valid groupId: {source!r}")
+                        continue
+                    if source_gid == gid:
+                        continue
+                    source_members = fetch_group_members(source_gid, strict=True)
+                    source_members = filter_group_source_members(source_members, source)
+                    fetched.extend(int(m["userId"]) for m in source_members if m.get("userId"))
+                fetched = list(dict.fromkeys(fetched))
+            except Exception as exc:  # noqa: BLE001
+                # Strict group fetches raise instead of returning a truncated roster. Keep the
+                # previous complete list and retry; never silently drop a whole source group.
+                log(f"group roster refresh failed ({type(exc).__name__}: {exc}); keeping {len(prev)} cached members")
+                fetched = []
+            is_complete = bool(fetched) and (not expected or len(fetched) >= expected * 0.9)
             if is_complete:
-                st["members"], st["members_ts"] = fetched, time.time()
+                st["members"], st["members_ts"], st["members_sig"] = fetched, time.time(), sig
                 ids.extend(fetched)
-                log(f"fetched {len(fetched)} group members")
+                log(f"fetched {len(fetched)} group members across all roster sources")
             elif fetched:
                 merged = list(dict.fromkeys(prev + fetched))
                 st["members"] = merged
@@ -776,6 +871,30 @@ def refresh_follower_routing(pool, st, viewer_map, capable_keys_set, shard=0):
             log(f"follower routing refreshed: {len(new_map)} followed users across {len(capable)}/{len(pool)} accounts")
     except Exception as e:
         log(f"follower routing background refresh warning: {type(e).__name__}")
+
+
+def apply_follow_routes(st, routes, pool_keys):
+    """Merge `uid -> account key` follow routes into notifier state; return how many applied.
+
+    Routes for accounts no longer in the pool are ignored, as are malformed user IDs. Applied
+    routes extend `followers_accts` so those accounts are treated as follower-capable right away.
+    """
+    pool_keys = set(pool_keys or ())
+    valid_keys = set()
+    added = 0
+    for uid, key in (routes or {}).items():
+        if key not in pool_keys:
+            continue
+        try:
+            uid_int = int(uid)
+        except (TypeError, ValueError):
+            continue
+        st.setdefault("followers", {})[uid_int] = key
+        valid_keys.add(key)
+        added += 1
+    if valid_keys:
+        st["followers_accts"] = sorted(set(st.get("followers_accts") or []) | valid_keys)
+    return added
 
 
 def warm_metadata_cache(ids, names_dict, thumbs_dict, want_avatar=True):
@@ -833,12 +952,15 @@ def main():
     place_id = int(settings.get("targetPlaceId", DEFAULT_PLACE_ID))
     universe_id = int(settings.get("targetUniverseId", DEFAULT_UNIVERSE_ID))
     any_game = bool(tracker.get("anyGame", False))
-    target_game_name = DEFAULT_GAME_NAME
+    # Prefer the configured display name as the offline fallback, so a failed games-API lookup
+    # can never label joins with the built-in default game (The Hollow) during another event.
+    configured_game_name = settings.get("targetGameName") or DEFAULT_GAME_NAME
+    target_game_name = configured_game_name
     if not any_game:
         try:
-            target_game_name = resolve_game_name(universe_id) or DEFAULT_GAME_NAME
+            target_game_name = resolve_game_name(universe_id) or configured_game_name
         except Exception:
-            target_game_name = DEFAULT_GAME_NAME
+            target_game_name = configured_game_name
 
     if args.test:
         if shard != 0:
@@ -862,27 +984,24 @@ def main():
         return 1
     accounts = [Account(k, c) for k, c in pool]
 
+    target_sig = "any" if any_game else f"{place_id}:{universe_id}"
+    target_ids = None if any_game else {place_id, universe_id}
+    st, seeded = load_state(state_path, target_sig=target_sig, target_ids=target_ids, shard=shard, shards=shards, grace=args.grace)
+
     # Merge follow routes written by follow_unknown.py (fetched from the follow-routes branch by the workflow).
     # New follows become routable at the next run start, without re-reading every account's follow list.
+    # This must run *after* load_state(): it mutates the loaded state, and referencing `st` before
+    # assignment raised UnboundLocalError, which the except below silently swallowed.
     routes_path = os.environ.get("FOLLOW_ROUTES_FILE", "")
     if routes_path and os.path.exists(routes_path):
         try:
             routes = json.loads(Path(routes_path).read_text())
-            pool_keys = {k for k, _ in pool}
-            added = 0
-            for uid, key in routes.items():
-                if key in pool_keys:
-                    st.setdefault("followers", {})[int(uid)] = key
-                    added += 1
+            added = apply_follow_routes(st, routes, {k for k, _ in pool})
             if added:
-                st["followers_accts"] = sorted(set(st.get("followers_accts") or []) | {k for k in routes.values() if k in pool_keys})
                 log(f"merged {added} follow routes from follow_unknown")
         except Exception as e:
             log(f"follow routes not loaded: {type(e).__name__}")
 
-    target_sig = "any" if any_game else f"{place_id}:{universe_id}"
-    target_ids = None if any_game else {place_id, universe_id}
-    st, seeded = load_state(state_path, target_sig=target_sig, target_ids=target_ids, shard=shard, shards=shards)
     ids = resolve_ids(tracker, st, shard=shard, shards=shards)
     if not ids:
         log("no users to watch")
@@ -955,6 +1074,7 @@ def main():
 
     start = time.time()
     polls = good_polls = 0
+    last_in_hunt = 0  # live count from the most recent successful sweep (not the 24h seen set)
     sweep_secs = []
     pstats = Counter()
     ring_slots = {"admin": 0, "video-stars": 2, "developers": 4}
@@ -1002,6 +1122,7 @@ def main():
                 good_polls += 1
                 with state_lock:
                     in_hunt = {u: p for u, p in best.items() if is_hunt(p, place_id, universe_id, any_game)}
+                    last_in_hunt = len(in_hunt)
                     ready = detect(
                         st,
                         in_hunt,
@@ -1037,7 +1158,8 @@ def main():
     n429 = sum(len(a.limited) for a in accounts)
     waits = sorted(w for a in accounts for w in a.limited)
     print(f"::notice title=notifier {label}::{good_polls}/{polls} polls ok, {sent} announcement(s), "
-          f"{len(st['hunt'])} {'in-game (any game)' if any_game else f'in {target_game_name}'}, {len(ids)} watched, "
+          f"{last_in_hunt} {'in-game (any game)' if any_game else f'in {target_game_name}'} now, "
+          f"{len(st['hunt'])} seen in the last 24h, {len(ids)} watched, "
           f"avg hidden {pstats['hidden'] / max(1, polls):.0f}, avg sweep {sum(sweep_secs)/len(sweep_secs):.1f}s, "
           f"state at start: {state_note} | "
           f"rate-limited accounts {limited}, disabled accounts {dead} of {len(accounts)} in pool | "
