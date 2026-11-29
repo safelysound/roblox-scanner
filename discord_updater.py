@@ -207,7 +207,9 @@ def _format_player_lines(data: dict, emoji: str = ROBLOX_EMOJI, any_game=None) -
         else:
             playing = "**Unknown** (Must Follow/Game Status Hidden)"
 
-        lines.append(f"- {emoji} [{display} (@{username})]({profile})\n  - Playing: {playing}")
+        detected = u.get("detectedJoining")
+        suffix = f" - Detected Joining: <t:{int(detected)}:R>" if isinstance(detected, (int, float)) and detected > 0 else ""
+        lines.append(f"- {emoji} [{display} (@{username})]({profile}){suffix}\n  - Playing: {playing}")
 
     return lines
 
@@ -488,6 +490,45 @@ def send_or_edit(webhook_url: str, embeds: list, message_id_file: str):
     return ids[0] if ids else ""
 
 
+def apply_detected_joining(data, previous, now=None):
+    """Attach first detection times, not Roblox-reported join times.
+
+    Preserve sessions through brief missing answers (15 minutes), but reset on
+    explicit offline answers or observed server/game changes. Hidden server IDs
+    cannot establish a server switch and therefore retain the known session.
+    """
+    now = int(time.time() if now is None else now)
+    target = {k: (data.get("meta") or {}).get(k) for k in
+              ("targetPlaceId", "targetUniverseId", "anyGame")}
+    old = previous.get("sessions", {}) if previous.get("target") == target else {}
+    sessions = {uid: dict(s) for uid, s in old.items()
+                if now - s.get("lastSeen", 0) <= 900}
+    for user in data.get("offline_or_website", []):
+        # Missing API answers are synthesized as Offline by the scanner; only
+        # answered offline/website/studio records establish an observed departure.
+        if user.get("presence_raw") and str(user.get("presenceType")) in ("0", "1", "3"):
+            sessions.pop(str(user.get("userId")), None)
+    for user in data.get("target_game_players", []) + data.get("other_game_players", []):
+        uid = str(user.get("userId"))
+        if uid == "None":
+            continue
+        visible = bool(user.get("placeId") or user.get("rootPlaceId") or user.get("universeId"))
+        if str(user.get("presenceType")) != "2" and not (str(user.get("presenceType")) == "0" and visible):
+            sessions.pop(uid, None)
+            continue
+        prior = sessions.get(uid, {})
+        game = user.get("universeId") or user.get("rootPlaceId") or user.get("placeId")
+        job = user.get("gameId")
+        changed = bool((job and prior.get("job") and job != prior["job"]) or
+                       (game and prior.get("game") and str(game) != str(prior["game"])))
+        first = now if changed or not prior else prior["firstSeen"]
+        sessions[uid] = {"firstSeen": first, "lastSeen": now,
+                         "job": job or (None if changed else prior.get("job")),
+                         "game": game or (None if changed else prior.get("game"))}
+        user["detectedJoining"] = first
+    return {"target": target, "sessions": sessions}
+
+
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description="Discord multi-message webhook updater")
     ap.add_argument("json_file", nargs="?")
@@ -496,6 +537,7 @@ if __name__ == "__main__":
     ap.add_argument("--title", type=str, default="Admin Tracker", help="Embed title")
     ap.add_argument("--color", type=str, default=str(DEFAULT_COLOR), help="Embed color (decimal or hex #RRGGBB)")
     ap.add_argument("--emoji", type=str, default=ROBLOX_EMOJI, help="Emoji for each line")
+    ap.add_argument("--session-state-file", help="Persistent first-detection timestamps for player lines")
     ap.add_argument("--dry-run", action="store_true", help="Print message batches without sending")
     args = ap.parse_args()
 
@@ -514,6 +556,14 @@ if __name__ == "__main__":
         print(f"JSON not found: {data_path}", file=sys.stderr)
         sys.exit(1)
     data = json.loads(data_path.read_text(encoding="utf-8"))
+
+    if args.session_state_file:
+        session_path = Path(args.session_state_file)
+        previous = json.loads(session_path.read_text(encoding="utf-8")) if session_path.exists() else {}
+        session_state = apply_detected_joining(data, previous)
+        if not args.dry_run:
+            session_path.parent.mkdir(parents=True, exist_ok=True)
+            session_path.write_text(json.dumps(session_state), encoding="utf-8")
 
     color_int = parse_color(args.color)
     batches = build_message_batches(data, title=args.title, color=color_int, emoji=args.emoji)

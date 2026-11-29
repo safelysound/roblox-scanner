@@ -254,6 +254,20 @@ jobs:
           retention-days: 1
           if-no-files-found: ignore
 
+      - name: Load tracker detection timestamps
+        env:
+          TRACKER: ${{ matrix.id }}
+        run: |
+          mkdir -p state
+          BR="tracker-display-${TRACKER}"
+          REF=$(git ls-remote origin "refs/heads/$BR")
+          if [ -n "$REF" ]; then
+            git fetch --depth=1 origin "$BR"
+            git show FETCH_HEAD:sessions.json > "state/display-${TRACKER}.json"
+          else
+            echo '{}' > "state/display-${TRACKER}.json"
+          fi
+
       - name: Update Discord embed
         env:
           WEBHOOK: ${{ secrets[matrix.webhookSecret] }}
@@ -263,6 +277,7 @@ jobs:
           COLOR: ${{ matrix.color }}
           EMOJI: ${{ matrix.emoji }}
           SECRET_NAME: ${{ matrix.webhookSecret }}
+          TRACKER: ${{ matrix.id }}
         run: |
           if [ ! -f "$RESULTS" ]; then
             echo "::warning::No merged results for $TITLE, leaving the previous embed in place"
@@ -275,7 +290,35 @@ jobs:
           # Pull the latest message ID list from origin/main before syncing so queued runs never miss overflow IDs
           git fetch origin main 2>/dev/null && git checkout origin/main -- "$MSG_FILE" 2>/dev/null || true
           python discord_updater.py "$RESULTS" --webhook "$WEBHOOK" --message-id-file "$MSG_FILE" \
-            --title "$TITLE" --color "$COLOR" --emoji "$EMOJI"
+            --title "$TITLE" --color "$COLOR" --emoji "$EMOJI" \
+            --session-state-file "state/display-${TRACKER}.json"
+
+      - name: Persist tracker detection timestamps
+        if: ${{ success() && github.ref == 'refs/heads/main' }}
+        env:
+          TRACKER: ${{ matrix.id }}
+        run: |
+          BR="tracker-display-${TRACKER}"
+          FILE="$GITHUB_WORKSPACE/state/display-${TRACKER}.json"
+          [ -f "$FILE" ] || exit 0
+          REMOTE=$(git remote get-url origin)
+          AUTH=$(git config --get http.https://github.com/.extraheader || true)
+          TMP=$(mktemp -d)
+          trap 'rm -rf "$TMP"' EXIT
+          git -C "$TMP" init -q -b "$BR"
+          git -C "$TMP" config user.name "github-actions[bot]"
+          git -C "$TMP" config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if [ -n "$AUTH" ]; then git -C "$TMP" config http.https://github.com/.extraheader "$AUTH"; fi
+          REF=$(git -C "$TMP" ls-remote "$REMOTE" "refs/heads/$BR")
+          if [ -n "$REF" ]; then
+            git -C "$TMP" fetch --depth=1 "$REMOTE" "$BR"
+            git -C "$TMP" checkout -B "$BR" FETCH_HEAD
+          fi
+          cp "$FILE" "$TMP/sessions.json"
+          git -C "$TMP" add sessions.json
+          if git -C "$TMP" diff --cached --quiet; then exit 0; fi
+          git -C "$TMP" commit -qm "Update $TRACKER display detection times"
+          git -C "$TMP" push "$REMOTE" "HEAD:refs/heads/$BR"
 
       # Only on main: a run on any other branch must never push to main.
       - name: Persist Discord message id
