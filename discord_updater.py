@@ -2,7 +2,7 @@
 """
 Discord webhook multi-message auto-editing updater for Roblox Tracker channels.
 - Configurable title/color/emoji per tracker (Admin, Video Star, Developer)
-- Generates standing embeds showing all visible target-game players + unfollowed Unknowns:
+- Generates standing embeds showing only players whose target game is resolved:
   - <emoji> [DisplayName (@Username)](https://www.roblox.com/users/ID/profile)
     - Playing: [The Hollow](https://www.roblox.com/games/116463962153167/The-Hollow) (Must Follow to Join)
     - Playing: [The Hollow](https://www.roblox.com/games/116463962153167/The-Hollow) (Appearing Offline - Must Follow to Join)
@@ -128,33 +128,26 @@ def _format_player_lines(data: dict, emoji: str = ROBLOX_EMOJI, any_game=None) -
 
     filtered = []
     for u in target + other:
-        pid = u.get("placeId") or u.get("rootPlaceId")
         ptype = u.get("presenceType")
         try:
             ptype_int = int(ptype) if ptype is not None else None
         except Exception:
             ptype_int = None
-        is_following = bool(u.get("isFollowing"))
         if ptype_int in (1, 3) or ptype_int is None:
             continue
+        # Unresolved presence remains in scan data for follow discovery, but is
+        # not evidence of participation and must never appear in the embed.
         if _is_target_visible(u):
-            filtered.append(u)
-            continue
-        if ptype_int == 2 and pid is None and u.get("universeId") is None:
-            if is_following:
-                continue
             filtered.append(u)
 
     def sort_key(u):
-        # Unknowns always follow every visible player, even if detected more
-        # recently. Follow status and game names must not override recency.
-        unknown = not _is_target_visible(u)
+        # Follow status and game names must not override detection recency.
         try:
             detected = max(0, int(u.get("detectedJoining") or 0))
         except (TypeError, ValueError, OverflowError):
             detected = 0
         name = (u.get("displayName") or u.get("username") or "").lower()
-        return (unknown, -detected, name, str(u.get("userId") or ""))
+        return (-detected, name, str(u.get("userId") or ""))
 
     filtered = sorted(filtered, key=sort_key)
 

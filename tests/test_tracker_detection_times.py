@@ -68,9 +68,8 @@ class DetectionTimeTests(unittest.TestCase):
         du.apply_detected_joining(data, state, now=1300)
         self.assertEqual(data["target_game_players"][0]["detectedJoining"], 1300)
 
-    def test_hidden_and_appearing_offline_text_is_preserved(self):
-        for updates in ({"presenceType": 0, "isFollowing": True},
-                        {"placeId": None, "universeId": None, "gameId": None}):
+    def test_visible_appearing_offline_text_is_preserved(self):
+        for updates in ({"presenceType": 0, "isFollowing": True},):
             data = sample()
             data["target_game_players"][0].update(updates)
             before = du._format_player_lines(data)[0]
