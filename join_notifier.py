@@ -644,6 +644,15 @@ def join_url(p):
     return f"{JOIN_REDIRECT_BASE}?placeId={place}&gameInstanceId={job}"
 
 
+def roblox_join_url(p):
+    """Direct Roblox join link (no third-party redirect page)."""
+    job = (p or {}).get("gameId")
+    place = (p or {}).get("placeId") or (p or {}).get("rootPlaceId")
+    if not job or not place:
+        return None
+    return f"https://www.roblox.com/games/start?placeId={place}&gameInstanceId={job}"
+
+
 def avatar_urls_batch(uids):
     """Fetch avatar headshot URLs in batches of up to 100 user IDs."""
     out = {}
@@ -692,18 +701,26 @@ def build_payload(uid, name, p, cfg, joined_at, thumb=None, test=False, game_nam
     else:
         payload["allowed_mentions"] = {"parse": []}
     url = join_url(p)
+    rblx = roblox_join_url(p)
+    buttons = []
     if url:
-        payload["components"] = [{"type": 1, "components": [
-            {"type": 2, "style": 5, "label": "Join \u2197", "emoji": {"name": "\U0001F465"}, "url": url}]}]
+        buttons.append({"type": 2, "style": 5, "label": "Join \u2197", "emoji": {"name": "\U0001F465"}, "url": url})
+    if rblx:
+        buttons.append({"type": 2, "style": 5, "label": "Join on Roblox \u2197", "url": rblx})
+    if buttons:
+        payload["components"] = [{"type": 1, "components": buttons}]
     return payload
 
 
 def with_text_link(payload):
     out = json.loads(json.dumps(payload))
     comps = out.pop("components", None)
-    url = comps[0]["components"][0].get("url") if comps else None
-    if url:
-        out["embeds"][0]["description"] += f"\n[Join \u2197]({url})"
+    links = []
+    for btn in (comps[0]["components"] if comps else []):
+        if btn.get("url"):
+            links.append(f"[{btn.get('label', 'Join')}]({btn['url']})")
+    if links:
+        out["embeds"][0]["description"] += "\n" + " \u00b7 ".join(links)
     return out
 
 
