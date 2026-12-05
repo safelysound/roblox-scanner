@@ -704,9 +704,9 @@ def build_payload(uid, name, p, cfg, joined_at, thumb=None, test=False, game_nam
     rblx = roblox_join_url(p)
     buttons = []
     if url:
-        buttons.append({"type": 2, "style": 5, "label": "Join \u2197", "emoji": {"name": "\U0001F465"}, "url": url})
+        buttons.append({"type": 2, "style": 5, "label": "Auto Join", "emoji": {"name": "\U0001F465"}, "url": url})
     if rblx:
-        buttons.append({"type": 2, "style": 5, "label": "Join on Roblox \u2197", "url": rblx})
+        buttons.append({"type": 2, "style": 5, "label": "Join on Roblox", "url": rblx})
     if buttons:
         payload["components"] = [{"type": 1, "components": buttons}]
     return payload
