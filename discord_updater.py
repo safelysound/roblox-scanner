@@ -141,15 +141,19 @@ def _format_player_lines(data: dict, emoji: str = ROBLOX_EMOJI, any_game=None) -
             filtered.append(u)
 
     def sort_key(u):
-        # Joins On (open to join) first, then Must Follow to Join; alphabetical within each group.
+        # Joins On (open to join) first, then Must Follow to Join; newest detection first within each group.
         try:
             ptype_key = int(u.get("presenceType")) if u.get("presenceType") is not None else None
         except (TypeError, ValueError):
             ptype_key = None
         must_follow = ptype_key == 0 or bool(u.get("isFollowing"))
         priority = 1 if (must_follow or not _is_target_visible(u)) else 0
+        try:
+            detected = max(0, int(u.get("detectedJoining") or 0))
+        except (TypeError, ValueError, OverflowError):
+            detected = 0
         name = (u.get("displayName") or u.get("username") or "").lower()
-        return (priority, name, str(u.get("userId") or ""))
+        return (priority, -detected, name, str(u.get("userId") or ""))
 
     filtered = sorted(filtered, key=sort_key)
 
