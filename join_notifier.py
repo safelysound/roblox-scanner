@@ -645,12 +645,12 @@ def join_url(p):
 
 
 def roblox_join_url(p):
-    """Direct Roblox join link (no third-party redirect page)."""
+    """Direct Roblox app join link (roblox:// scheme, same as the hunt-join page)."""
     job = (p or {}).get("gameId")
     place = (p or {}).get("placeId") or (p or {}).get("rootPlaceId")
     if not job or not place:
         return None
-    return f"https://www.roblox.com/games/start?placeId={place}&gameInstanceId={job}"
+    return f"roblox://experiences/start?placeId={place}&gameInstanceId={job}"
 
 
 def avatar_urls_batch(uids):
