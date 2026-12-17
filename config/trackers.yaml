@@ -53,16 +53,11 @@ trackers:
 
   - id: developers
     name: Developer Tracker
-    # Enabled for Giftsplosion (place 132335197074703). groupSources auto-grows the roster from the hub groups.
+    # Enabled for Giftsplosion (place 132335197074703). Roster = config/developer_ids.txt, which
+    # sync-developers keeps up to date. The hub groups (Roblox Presents, Twin Atlas) now hide their
+    # member lists, so there is no live groupSources read; groupSources was removed.
     enabled: true
-    idsFile: config/developer_ids.txt  # permanent hub developers (Roblox Presents, Twin Atlas, etc.)
-    groupSources:
-      - groupId: 4111519   # Roblox Presents — Developer, Admin, Owner
-        minRank: 200
-      - groupId: 33163515  # Twin Atlas Events — Developer, Manager, Administrator, Director
-        minRank: 252
-      - groupId: 15556721  # Twin Atlas — Developer, Manager, Administrator, Director, Executive, Twin Atlas
-        minRank: 250
+    idsFile: config/developer_ids.txt  # developer roster (synced + preserved manual entries)
     shards: 2  # parallel scan jobs for standing embed across permanent hub developers
     color: "#000000"
     emoji: "<:developer:1551388816324169838>"
