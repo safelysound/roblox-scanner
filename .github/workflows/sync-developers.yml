@@ -7,8 +7,9 @@ name: Sync Developer IDs
 # update standing embeds, and auto-follow hidden in-game developers.
 
 on:
-  schedule:
-    - cron: '23 */2 * * *'
+  # Developer roster cron removed (Nov 2026): Roblox Presents and Twin Atlas now hide their member
+  # lists, so the sync can't find new developers. config/developer_ids.txt is kept as the roster.
+  # Manual runs still work via workflow_dispatch.
   workflow_dispatch:
 
 permissions:
