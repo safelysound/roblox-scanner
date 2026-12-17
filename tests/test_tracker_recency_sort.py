@@ -28,15 +28,15 @@ class OrderTests(unittest.TestCase):
         for line, uid in zip(lines, expected):
             self.assertIn(f"/users/{uid}/profile)", line)
 
-    def test_open_joins_first_then_must_follow_each_newest_first(self):
-        self.assert_order([player(1, 100), player(2, 300, isFollowing=True), player(3, 200)], [3, 1, 2])
+    def test_open_joins_first_then_must_follow_each_alphabetical(self):
+        self.assert_order([player(1, 100), player(2, 300, isFollowing=True), player(3, 200)], [1, 3, 2])
 
-    def test_newest_detection_first_within_group(self):
-        self.assert_order([player(3, 100), player(1, 999), player(2, 5)], [1, 3, 2])
+    def test_detection_time_does_not_change_order(self):
+        self.assert_order([player(3, 100), player(1, 999), player(2, 5)], [1, 2, 3])
 
     def test_unknowns_are_excluded_even_if_detected_most_recently(self):
         self.assert_order([player(1, 999, placeId=None, universeId=None), player(2, 1),
-                           player(3, 200)], [3, 2])
+                           player(3, 200)], [2, 3])
 
     def test_unknown_only_embed_has_no_player_lines_and_follow_discovery_is_unchanged(self):
         from follow_unknown import load_unknowns
@@ -62,11 +62,11 @@ class OrderTests(unittest.TestCase):
                            player(2, 200, placeId=999)], [2], any_game=True)
 
     def test_ties_and_missing_times_have_deterministic_name_order(self):
-        self.assert_order([player(4), player(3, 100), player(2, 100), player(1)], [2, 3, 1, 4])
+        self.assert_order([player(4), player(3, 100), player(2, 100), player(1)], [1, 2, 3, 4])
 
     def test_any_game_orders_globally_not_by_game(self):
-        self.assert_order([player(1, 100, gameName="Alpha"),
-                           player(2, 200, gameName="Zulu", placeId=999)], [2, 1], any_game=True)
+        self.assert_order([player(2, 100, gameName="Alpha"),
+                           player(1, 200, gameName="Zulu", placeId=999)], [1, 2], any_game=True)
 
     def test_appearing_offline_counts_as_must_follow_and_sorts_last(self):
         self.assert_order([player(2, 200, presenceType=0), player(1, 100)], [1, 2])
