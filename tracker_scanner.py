@@ -340,14 +340,22 @@ def tracker_main_logic():
             continue
         if verbose:
             print(f"Tracker {args.tracker or group_id}: fetching groupSource {source_group_id}", file=sys.stderr)
-        source_members = fetch_group_members(
-            source_group_id,
-            max_members=args.max_members,
-            delay=0.6,
-            verbose=verbose,
-            strict=True,
-            min_rank=int(source.get("minRank", 0) or 0),
-        )
+        try:
+            source_members = fetch_group_members(
+                source_group_id,
+                max_members=args.max_members,
+                delay=0.6,
+                verbose=verbose,
+                strict=True,
+                min_rank=int(source.get("minRank", 0) or 0),
+            )
+        except RuntimeError as e:
+            # The saved idsFile (kept current by sync-developers) still covers this source's members.
+            # Without one there is nothing to fall back to, so keep the old fail-closed behavior.
+            if not ids_file:
+                raise
+            print(f"::warning title=groupSource {source_group_id}::{e}; using the saved idsFile for this source", file=sys.stderr)
+            continue
         source_members = filter_group_source_members(source_members, source)
         group_members.extend(source_members)
         all_members.extend(source_members)
