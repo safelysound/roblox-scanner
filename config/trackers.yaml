@@ -58,6 +58,7 @@ trackers:
     # member lists, so there is no live groupSources read; groupSources was removed.
     enabled: true
     idsFile: config/developer_ids.txt  # developer roster (synced + preserved manual entries)
+    extraIdsFile: config/developer_ids_temp.txt  # TEMPORARY: Giftsplosion game developers (remove after the event)
     shards: 2  # parallel scan jobs for standing embed across permanent hub developers
     color: "#000000"
     emoji: "<:developer:1551388816324169838>"
