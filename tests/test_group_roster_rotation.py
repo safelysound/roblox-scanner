@@ -56,3 +56,43 @@ class RosterRotationTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RoleFallbackTest(unittest.TestCase):
+    def setUp(self):
+        self._orig_pool = ts._get_all_cookies
+        self._orig_req = ts._request_with_backoff
+        self._orig_sleep = ts.time.sleep
+        ts.time.sleep = lambda *_: None
+
+    def tearDown(self):
+        ts._get_all_cookies = self._orig_pool
+        ts._request_with_backoff = self._orig_req
+        ts.time.sleep = self._orig_sleep
+
+    def test_400_on_members_falls_back_to_roles(self):
+        ts._get_all_cookies = lambda: [("A", "a")]
+
+        def fake_req(sess, method, url, **kw):
+            if url.endswith("/v1/groups/7"):
+                return _Resp(200, {"memberCount": 3})
+            if url.endswith("/v1/groups/7/users"):
+                return _Resp(400, {"errors": [{"code": 3}]})
+            if url.endswith("/v1/groups/7/roles"):
+                return _Resp(200, {"roles": [
+                    {"id": 11, "name": "Guest", "rank": 1},
+                    {"id": 22, "name": "Developer", "rank": 200},
+                    {"id": 33, "name": "Owner", "rank": 255},
+                ]})
+            if url.endswith("/roles/11/users"):
+                raise AssertionError("below minRank role should not be read")
+            if url.endswith("/roles/22/users"):
+                return _Resp(200, {"data": [{"userId": 5, "username": "dev5"}], "nextPageCursor": None})
+            if url.endswith("/roles/33/users"):
+                return _Resp(200, {"data": [{"userId": 6, "username": "own6"}], "nextPageCursor": None})
+            raise AssertionError(url)
+
+        ts._request_with_backoff = fake_req
+        members = ts.fetch_group_members(7, delay=0, strict=True, min_rank=200)
+        self.assertEqual(sorted(m["userId"] for m in members), [5, 6])
+        self.assertEqual({m["rank"] for m in members}, {200, 255})

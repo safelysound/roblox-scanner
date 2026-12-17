@@ -66,7 +66,7 @@ def _request_with_backoff(session, method, url, max_retries=6, **kwargs):
             time.sleep(1+attempt)
     return None
 
-def fetch_group_members(group_id, max_members=None, delay=0.6, verbose=False, strict=False):
+def fetch_group_members(group_id, max_members=None, delay=0.6, verbose=False, strict=False, min_rank=0):
     """Fetch group members. With `strict`, raise instead of returning a truncated roster.
 
     A partial page failure used to return a short member list silently, which would publish a
@@ -81,7 +81,7 @@ def fetch_group_members(group_id, max_members=None, delay=0.6, verbose=False, st
     last_err = None
     for idx, ck in enumerate(cookies):
         try:
-            return _fetch_group_members_with(group_id, ck, max_members, delay, verbose, strict)
+            return _fetch_group_members_with(group_id, ck, max_members, delay, verbose, strict, min_rank)
         except RuntimeError as e:
             last_err = e
             if idx + 1 < len(cookies):
@@ -90,7 +90,51 @@ def fetch_group_members(group_id, max_members=None, delay=0.6, verbose=False, st
     raise last_err
 
 
-def _fetch_group_members_with(group_id, ck, max_members, delay, verbose, strict):
+def _fetch_members_by_role(sess, group_id, min_rank, verbose=False):
+    """Members of each role at/above min_rank via /roles/{id}/users. None if roles can't be read."""
+    roles_resp = _request_with_backoff(sess, "GET", f"https://groups.roblox.com/v1/groups/{group_id}/roles")
+    if roles_resp is None or roles_resp.status_code != 200:
+        return None
+    members, seen = [], set()
+    for role in roles_resp.json().get("roles") or []:
+        rank = int(role.get("rank") or 0)
+        if rank < min_rank:
+            continue
+        cursor = ""
+        while True:
+            params = {"limit": GROUP_PAGE_LIMIT, "sortOrder": "Asc"}
+            if cursor:
+                params["cursor"] = cursor
+            r = _request_with_backoff(sess, "GET",
+                                      f"https://groups.roblox.com/v1/groups/{group_id}/roles/{role.get('id')}/users",
+                                      params=params)
+            if r is None or r.status_code != 200:
+                return None  # incomplete role read: let the caller treat the roster as failed
+            j = r.json()
+            for user in j.get("data", []):
+                uid = user.get("userId")
+                if uid is None or uid in seen:
+                    continue
+                seen.add(uid)
+                members.append({
+                    "userId": uid,
+                    "username": user.get("username"),
+                    "displayName": user.get("displayName"),
+                    "hasVerifiedBadge": user.get("hasVerifiedBadge", False),
+                    "role": role.get("name"),
+                    "rank": rank,
+                    "roleId": role.get("id"),
+                })
+            cursor = j.get("nextPageCursor") or ""
+            if not cursor:
+                break
+            time.sleep(0.3)
+    if verbose:
+        print(f"Group {group_id}: read {len(members)} members role by role", file=sys.stderr)
+    return members
+
+
+def _fetch_group_members_with(group_id, ck, max_members, delay, verbose, strict, min_rank=0):
     complete = True
     sess = requests.Session()
     sess.headers.update({"User-Agent":"Mozilla/5.0","Accept":"application/json","Referer":"https://www.roblox.com/"})
@@ -117,8 +161,15 @@ def _fetch_group_members_with(group_id, ck, max_members, delay, verbose, strict)
         if cursor:
             params["cursor"]=cursor
         r = _request_with_backoff(sess, "GET", url, params=params)
+        if page == 1 and r is not None and r.status_code == 400:
+            # Some groups (e.g. Roblox Presents) reject the plain members listing but still expose
+            # members per role. Read the qualifying roles instead, like sync_developer_ids.py does.
+            by_role = _fetch_members_by_role(sess, group_id, min_rank, verbose)
+            if by_role is not None:
+                return by_role
         if not r or r.status_code!=200:
-            print(f"Group {group_id} page {page} failed {r.status_code if r else 'no resp'}", file=sys.stderr)
+            status = r.status_code if r is not None else "no resp"
+            print(f"Group {group_id} page {page} failed {status}", file=sys.stderr)
             complete = False
             break
         j=r.json()
@@ -295,6 +346,7 @@ def tracker_main_logic():
             delay=0.6,
             verbose=verbose,
             strict=True,
+            min_rank=int(source.get("minRank", 0) or 0),
         )
         source_members = filter_group_source_members(source_members, source)
         group_members.extend(source_members)
