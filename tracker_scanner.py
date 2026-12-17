@@ -72,13 +72,29 @@ def fetch_group_members(group_id, max_members=None, delay=0.6, verbose=False, st
     A partial page failure used to return a short member list silently, which would publish a
     standing embed missing people. The workflow only skips a merge when a shard artifact is
     missing, so failing here keeps the previous embed intact instead of dropping members.
+
+    If one pool account's page requests keep failing (rate-limited or no response), the roster is
+    retried with the next pool account before giving up, so one busy cookie can't empty a source.
     """
-    complete = True
     pool = _get_all_cookies()
+    cookies = [ck for _, ck in pool[:4]] or [None]
+    last_err = None
+    for idx, ck in enumerate(cookies):
+        try:
+            return _fetch_group_members_with(group_id, ck, max_members, delay, verbose, strict)
+        except RuntimeError as e:
+            last_err = e
+            if idx + 1 < len(cookies):
+                print(f"Group {group_id}: roster incomplete with pool account {idx + 1}, retrying with the next", file=sys.stderr)
+                time.sleep(15)
+    raise last_err
+
+
+def _fetch_group_members_with(group_id, ck, max_members, delay, verbose, strict):
+    complete = True
     sess = requests.Session()
     sess.headers.update({"User-Agent":"Mozilla/5.0","Accept":"application/json","Referer":"https://www.roblox.com/"})
-    if pool:
-        ck = pool[0][1]
+    if ck:
         sess.headers.update({"Cookie": f".ROBLOSECURITY={ck}"})
         sess.cookies.set(".ROBLOSECURITY", ck, domain=".roblox.com")
     members=[]
