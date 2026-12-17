@@ -161,7 +161,7 @@ def _fetch_group_members_with(group_id, ck, max_members, delay, verbose, strict,
         if cursor:
             params["cursor"]=cursor
         r = _request_with_backoff(sess, "GET", url, params=params)
-        if page == 1 and r is not None and r.status_code == 400:
+        if page == 1 and (r is None or r.status_code != 200):
             # Some groups (e.g. Roblox Presents) reject the plain members listing but still expose
             # members per role. Read the qualifying roles instead, like sync_developer_ids.py does.
             by_role = _fetch_members_by_role(sess, group_id, min_rank, verbose)
