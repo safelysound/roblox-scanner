@@ -5,14 +5,30 @@ The caller supplies presence observations and acknowledges successful delivery
 by removing pending entries, as before. No network clients or polling loops live
 in this module.
 """
+import hashlib
+import hmac
 import json
 import os
+import secrets
 import sys
 import time
 from pathlib import Path
 
 PENDING_MAX_AGE = 600     # drop unsent pending entry after 10 minutes
 STATE_MAX_STALE = 900     # older than 15 minutes -> silent reseed
+
+
+# Diagnostic correlation is deliberately process-local: no persistent secrets or
+# cross-run identifiers are added to session state or workflow configuration.
+_FINGERPRINT_KEY = secrets.token_bytes(32)
+_FINGERPRINT_SCOPE = secrets.token_hex(8)
+
+
+def server_fingerprint(job):
+    """Opaque correlation token, not a joinable server ID or privacy guarantee."""
+    if not job:
+        return None
+    return hmac.new(_FINGERPRINT_KEY, str(job).encode("utf-8"), hashlib.sha256).hexdigest()[:24]
 
 
 def log(*args):
@@ -200,6 +216,11 @@ def detect(st, in_hunt, now, seeded, grace, wait_for_job, immediate_no_job=None,
                     "observationGapSeconds": round(now - last, 3) if last is not None else None,
                     "sameKnownServer": bool(job and prev_job and job == prev_job),
                     "serverVisible": bool(job),
+                    "fingerprintScope": _FINGERPRINT_SCOPE,
+                    "previousServerFingerprint": server_fingerprint(prev_job),
+                    "currentServerFingerprint": server_fingerprint(job),
+                    "previousObservedAt": last,
+                    "observedAt": now,
                 }
 
         if job and prev_job and job != prev_job:
