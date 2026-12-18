@@ -2,6 +2,8 @@
 # Source: place pages supplied by the user; group-owned games contribute only roles named *Developer*.
 # Not included (member lists hidden, HTTP 400): Netflix x Twin Atlas (KPop Demon Hunters),
 # already arrived studios (Pet Store Tycoon), ZAAL STUDIO (Sail Me!).
+# Additional event watch targets explicitly supplied by the user:
+# Disparity (17740366), BlueShotss (2848652655); not inferred group Developer roles.
 # Remove this file when the event ends.
 574038
 885530
@@ -21,6 +23,7 @@
 15319024
 15705078
 15941965
+17740366
 18381610
 18555661
 19826827
@@ -122,6 +125,7 @@
 2395941455
 2679822135
 2817278838
+2848652655
 2878290231
 2882755487
 3203100348
