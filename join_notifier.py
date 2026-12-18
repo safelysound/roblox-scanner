@@ -682,11 +682,9 @@ def build_payload(uid, name, p, cfg, joined_at, thumb=None, test=False, game_nam
     display = md_escape(name.get("displayName") or name.get("username") or f"User {uid}")
     username = md_escape(name.get("username") or str(uid))
     profile = f"https://www.roblox.com/users/{uid}/profile"
-    job = (p or {}).get("gameId")
-    server = f"`{job}`" if job else "`server not visible`"
     game_label = game_name or DEFAULT_GAME_NAME
     desc = (f"- {cfg['emoji']} [{display} ({username})]({profile}) has joined **{game_label}**!\n"
-            f"<t:{int(joined_at)}:R>\u30fb{server}")
+            f"<t:{int(joined_at)}:R>")
     title_text = cfg["title"].format(game=game_label)
     embed = {"title": ("[TEST] " if test else "") + title_text, "description": desc}
     embed["footer"] = {"text": "discord.gg/apeYAU3nsN"}
@@ -695,18 +693,24 @@ def build_payload(uid, name, p, cfg, joined_at, thumb=None, test=False, game_nam
     if thumb:
         embed["thumbnail"] = {"url": thumb}
     payload = {"embeds": [embed]}
-    if cfg.get("role_id") and not test:
-        payload["content"] = f"-# <@&{cfg['role_id']}>"
+    rblx = roblox_join_url(p)
+    # Line above the embed: role ping and copyable roblox:// link (Discord rejects roblox:// buttons).
+    parts = []
+    mention_role = bool(cfg.get("role_id") and not test)
+    if mention_role:
+        parts.append(f"<@&{cfg['role_id']}>")
+    if rblx:
+        parts.append(f"`{rblx}`")
+    if parts:
+        payload["content"] = "-# " + "\u30fb".join(parts)
+    if mention_role:
         payload["allowed_mentions"] = {"roles": [str(cfg["role_id"])]}
     else:
         payload["allowed_mentions"] = {"parse": []}
     url = join_url(p)
-    rblx = roblox_join_url(p)
     buttons = []
     if url:
         buttons.append({"type": 2, "style": 5, "label": "Auto Join", "emoji": {"name": "\U0001F465"}, "url": url})
-    if rblx:
-        buttons.append({"type": 2, "style": 5, "label": "Join on Roblox", "url": rblx})
     if buttons:
         payload["components"] = [{"type": 1, "components": buttons}]
     return payload
