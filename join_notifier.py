@@ -490,6 +490,7 @@ def load_state(path, target_sig=None, target_ids=None, shard=0, shards=1, grace=
         st["pending"] = {int(k): float(v) for k, v in st.get("pending", {}).items() if int(k) % shards == shard}
         st["last_job"] = {int(k): v for k, v in st.get("last_job", {}).items() if int(k) % shards == shard}
         st["last_place"] = {int(k): v for k, v in st.get("last_place", {}).items() if int(k) % shards == shard}
+        st["delivery_retries"] = {int(k): v for k, v in st.get("delivery_retries", {}).items() if int(k) % shards == shard}
         st["followers"] = {int(k): v for k, v in (st.get("followers") or {}).items()}
         st.setdefault("followers_accts", [])
         st.setdefault("followers_ts", 0)
@@ -531,6 +532,7 @@ def load_state(path, target_sig=None, target_ids=None, shard=0, shards=1, grace=
         keep = {uid for uid in st["hunt"] if not target_ids or st["last_place"].get(uid) in target_ids}
         st["hunt"] = {uid: now for uid in keep}
         st["pending"] = {uid: t for uid, t in st["pending"].items() if uid in keep}
+        st["delivery_retries"] = {}  # Never carry delivery retries into another target.
         st["last_job"] = {uid: j for uid, j in st["last_job"].items() if uid in keep}
         st["last_place"] = {uid: p for uid, p in st["last_place"].items() if uid in keep}
         st["target"] = target_sig
@@ -569,6 +571,11 @@ def detect(st, in_hunt, now, seeded, grace, wait_for_job, immediate_no_job=None,
     ready = []
     st.setdefault("last_job", {})
     st.setdefault("last_place", {})
+    retries = st.setdefault("delivery_retries", {})
+    for uid in list(retries):
+        if now - retries[uid]["created"] > PENDING_MAX_AGE or uid not in st["pending"]:
+            retries.pop(uid, None)
+            st["pending"].pop(uid, None)
     for uid, p in in_hunt.items():
         last = st["hunt"].get(uid)
         job = p.get("gameId")
@@ -583,6 +590,17 @@ def detect(st, in_hunt, now, seeded, grace, wait_for_job, immediate_no_job=None,
                 st["last_place"][uid] = place
             continue
         same_place = (not place or not prev_place or place == prev_place)
+        retry = retries.get(uid)
+        if retry:
+            if job and job != retry["job"] or place and retry.get("place") and place != retry["place"]:
+                # A newer observed session supersedes the undelivered event.
+                retries.pop(uid, None)
+                st["pending"].pop(uid, None)
+            else:
+                # Only resend when the exact failed session is still observable.
+                if job == retry["job"] and now >= retry["nextAttempt"]:
+                    ready.append(uid)
+                continue
         # Same server ID is only proof of a continuing session while we have seen the user
         # recently.  If they disappeared for longer than the grace window, this is a rejoin into
         # the same (still-alive) server and should produce an alert rather than being ignored.
@@ -757,14 +775,20 @@ def with_text_link(payload):
 _WEBHOOK_SESS = requests.Session()
 
 
-def _post(url, payload):
+def _post(url, payload, delivery=None):
     sep = "&" if "?" in url else "?"
     full = f"{url}{sep}wait=true&with_components=true"
     status = None
+    ambiguous = bool(delivery and delivery.get("ambiguous"))
+    if delivery is not None:
+        delivery.update(retryable=False, retryAfter=30.0)
     for attempt in (1, 2, 3):
         try:
             r = _WEBHOOK_SESS.post(full, json=payload, timeout=12)
         except requests.RequestException as e:
+            ambiguous = True
+            if delivery is not None:
+                delivery["ambiguous"] = True
             log(f"webhook error {type(e).__name__} (attempt {attempt})")
             time.sleep(1.5)
             continue
@@ -779,25 +803,34 @@ def _post(url, payload):
                 wait = float(r.json().get("retry_after", 2))
             except Exception:
                 wait = 2.0
+            if not 0 <= wait < float("inf"):
+                wait = 30.0
+            if delivery is not None:
+                delivery["retryAfter"] = max(30.0, wait + 0.3)
             time.sleep(min(wait, 15) + 0.3)
             continue
         if status >= 500:
+            ambiguous = True
+            if delivery is not None:
+                delivery["ambiguous"] = True
             time.sleep(1.5)
             continue
         log(f"webhook rejected: HTTP {status} {r.text[:200]}")
         return False, None, status
+    if delivery is not None:
+        delivery["retryable"] = status == 429 and not ambiguous
     return False, None, status
 
 
-def post_webhook(url, payload, dry_run):
+def post_webhook(url, payload, dry_run, delivery=None):
     if dry_run:
         print(json.dumps(payload, indent=2, ensure_ascii=False))
         return True, None
     wants_button = bool(payload.get("components"))
-    ok, msg, status = _post(url, payload)
+    ok, msg, status = _post(url, payload, delivery=delivery)
     if not ok and wants_button and status == 400:
         log("Discord rejected the button; retrying with a text link")
-        ok, msg, status = _post(url, with_text_link(payload))
+        ok, msg, status = _post(url, with_text_link(payload), delivery=delivery)
         return ok, False
     if ok and wants_button:
         accepted = bool(msg and msg.get("components"))
@@ -1134,7 +1167,26 @@ def main():
             thumb = thumbs.get(uid) if cfg["thumbnail"] == "avatar" else None
             g_name = _game_name_for(p)
             log(f"announcing {uid} ({g_name or target_game_name}, server id {'yes' if p.get('gameId') else 'no'})")
-            sent_ok, _ = post_webhook(webhook, build_payload(uid, names.get(uid, {}), p, cfg, joined_at, thumb, game_name=g_name), args.dry_run)
+            delivery = {}
+            sent_ok, _ = post_webhook(webhook, build_payload(uid, names.get(uid, {}), p, cfg, joined_at, thumb, game_name=g_name), args.dry_run, delivery=delivery)
+            retries = st.setdefault("delivery_retries", {})
+            previous_retry = retries.get(uid, {})
+            if sent_ok:
+                retries.pop(uid, None)
+            elif delivery.get("retryable") and p.get("gameId"):
+                attempts = previous_retry.get("attempts", 0) + 1
+                if attempts <= 3 and time.time() - joined_at <= PENDING_MAX_AGE:
+                    retries[uid] = {"job": p["gameId"],
+                                    "place": p.get("universeId") or p.get("rootPlaceId") or p.get("placeId"),
+                                    "created": joined_at, "attempts": attempts,
+                                    "nextAttempt": time.time() + max(30, delivery.get("retryAfter", 30))}
+                else:
+                    retries.pop(uid, None)
+                    st["pending"].pop(uid, None)
+            elif previous_retry:
+                # Do not repeat ambiguous or permanent failures across sweeps.
+                retries.pop(uid, None)
+                st["pending"].pop(uid, None)
             log("announcement_result " + json.dumps({
                 "notifier": label, "userId": uid,
                 **announcement_diagnostics.get(uid, {"reason": "unknown"}),
