@@ -10,8 +10,9 @@ announcement's diagnostic reason is recorded:
 - `previousObservedAt`, `observedAt`: previous and current observation Unix times.
 
 These supplement the existing reason, gap, server visibility, user ID, notifier
-label, pending age, and delivery acceptance fields. They are internal log fields,
-not Discord message additions or new Checks annotation contents.
+label, pending age, and delivery acceptance fields. Full records remain in internal
+logs. A bounded allowlisted sample is also emitted in a Checks notice at normal
+run completion, as described below. Discord messages remain unchanged.
 
 ## How to interpret
 
@@ -52,3 +53,37 @@ zero-cost guarantee is claimed.
 Tests cover keyed stability, independent-process scopes, A/B/A/B correlation,
 unknown IDs, preserved pending evidence, state/decision equivalence, and skipping
 hash work when diagnostics are disabled or a session continues normally.
+
+## Bounded Checks evidence
+
+At normal polling-loop completion, `join_notifier.py` emits one notice titled
+`announcement evidence <notifier/shard>`. The JSON message contains `totalAttempts`,
+`included`, `omitted`, and an ordered `records` array. Fetch it with the job's Checks
+annotations endpoint when full log downloads are inaccessible. GitHub may limit
+or truncate annotations; offline formatting tests do not guarantee live rendering.
+
+The sample retains the first 20 attempts within a 12,000-byte record budget.
+Once the budget is exceeded, later attempts are counted but not retained, so this
+is an ordered prefix, not a complete audit trail. Numeric fields are finite and
+bounded, tokens must match their expected hex lengths, reasons are enumerated,
+and booleans must actually be booleans. Unknown keys, raw server IDs, cookies,
+webhook URLs, and arbitrary response/exception text are not copied. Workflow-command
+escaping is applied, including the bounded annotation title.
+
+Both accepted and failed sends are included. `deliveryAccepted` describes the
+helper's result; `dryRun` identifies simulated sends. An attempt is not necessarily
+a distinct player arrival. An empty sample means no announcements were attempted
+in that process, not that no players joined. Runs interrupted by cancellation,
+crashes, or timeouts may never emit the final notice; detailed logs are still the
+fallback for partial runs. The existing health/reason summary is unchanged.
+
+These fields are **not anonymous**: user IDs, activity timestamps, and within-run
+server relationships can be visible to anyone who can read this repository's
+Actions annotations. No new raw server identifiers or secrets are published.
+Do not interpret fingerprints as proof of actual travel or compare different
+scopes. No process-local fingerprint keys are exposed or persisted.
+
+Collection performs bounded local validation/serialization per attempted
+announcement. Notice emission happens after polling and the existing health
+summary. There are no new HTTP calls, jobs, state writes, delays, or changes to
+notification decisions; a small amount of local CPU/memory/output work is added.

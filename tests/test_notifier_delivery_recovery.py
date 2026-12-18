@@ -54,10 +54,15 @@ class NotifierDeliveryRecoveryTests(unittest.TestCase):
             # Catch accidental extra HTTP paths even if later code changes add one.
             request = stack.enter_context(patch("requests.sessions.Session.request",
                                                 side_effect=AssertionError("Unexpected network access")))
-            stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
+            output = stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
             stack.enter_context(contextlib.redirect_stderr(io.StringIO()))
             self.assertEqual(jn.main(), 0)
             request.assert_not_called()
+        notices = [line for line in output.getvalue().splitlines()
+                   if line.startswith("::notice title=announcement evidence ")]
+        self.assertEqual(len(notices), 1)
+        self.last_evidence_summary = json.loads(notices[0].split("::", 2)[2])
+        self.assertEqual(self.last_evidence_summary["totalAttempts"], webhook.call_count)
         self.assertEqual(len(polls), len(jobs))
         return webhook.call_count, json.loads(state_path.read_text())
 

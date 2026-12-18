@@ -27,6 +27,7 @@ from pathlib import Path
 import requests
 import yaml
 
+from announcement_summary import AnnouncementSummary
 from tracker_scanner import fetch_group_members, filter_group_source_members
 from developer_scanner import (
     DEFAULT_GAME_NAME,
@@ -937,6 +938,7 @@ def main():
 
     sent = 0
     announcement_reasons = Counter()
+    announcement_summary = AnnouncementSummary()
     announcement_diagnostics = {}  # transient only; never changes persisted session state
     state_lock = threading.Lock()
 
@@ -978,12 +980,14 @@ def main():
                 # Do not repeat ambiguous or permanent failures across sweeps.
                 retries.pop(uid, None)
                 st["pending"].pop(uid, None)
-            log("announcement_result " + json.dumps({
+            evidence = {
                 "notifier": label, "userId": uid,
                 **announcement_diagnostics.get(uid, {"reason": "unknown"}),
                 "pendingAgeSeconds": round(max(0, ts_now - joined_at), 3),
                 "deliveryAccepted": bool(sent_ok), "dryRun": bool(args.dry_run),
-            }, sort_keys=True))
+            }
+            log("announcement_result " + json.dumps(evidence, sort_keys=True))
+            announcement_summary.add(evidence)
             if sent_ok:
                 st["pending"].pop(uid, None)
                 detail = announcement_diagnostics.pop(uid, {})
@@ -1087,6 +1091,7 @@ def main():
           f"429s {n429}, retry-after {waits[0] if waits else '-'}..{waits[-1] if waits else '-'}s | "
           f"announcement reasons {json.dumps(dict(announcement_reasons), sort_keys=True)} "
           f"(dry_run={args.dry_run})")
+    print(announcement_summary.notice(label))
     return 0 if good_polls else 1
 
 
