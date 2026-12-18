@@ -563,7 +563,8 @@ def save_state(path, st):
     os.replace(tmp, path)
 
 
-def detect(st, in_hunt, now, seeded, grace, wait_for_job, immediate_no_job=None, prune=True):
+def detect(st, in_hunt, now, seeded, grace, wait_for_job, immediate_no_job=None, prune=True,
+           diagnostics=None):
     """Update state from users currently in target game; return uids ready to announce."""
     ready = []
     st.setdefault("last_job", {})
@@ -592,6 +593,27 @@ def detect(st, in_hunt, now, seeded, grace, wait_for_job, immediate_no_job=None,
         if prev_job is None and not job and last is not None and now - last <= grace and same_place and uid not in st["pending"]:
             # Already announced earlier without visible job ID (VIP/Joins-Off session continuing)
             continue
+        if diagnostics is not None:
+            # Diagnostic evidence only: do not infer a departure from missing
+            # observations, and never retain raw server IDs in these records.
+            if job and prev_job and job != prev_job:
+                reason = "server_changed"
+            elif place and prev_place and place != prev_place:
+                reason = "game_changed"
+            elif last is None:
+                reason = "first_observation"
+            elif now - last > grace:
+                reason = "observation_gap"
+            else:
+                reason = "pending_from_previous_observation"
+            if uid not in st["pending"] or reason == "server_changed" or uid not in diagnostics:
+                diagnostics[uid] = {
+                    "reason": reason,
+                    "observationGapSeconds": round(now - last, 3) if last is not None else None,
+                    "sameKnownServer": bool(job and prev_job and job == prev_job),
+                    "serverVisible": bool(job),
+                }
+
         if job and prev_job and job != prev_job:
             st["pending"][uid] = now
         elif place and prev_place and place != prev_place:
@@ -621,6 +643,10 @@ def detect(st, in_hunt, now, seeded, grace, wait_for_job, immediate_no_job=None,
             del st["last_job"][uid]
         for uid in [u for u in list(st["last_place"]) if u not in st["hunt"]]:
             del st["last_place"][uid]
+    if diagnostics is not None:
+        for uid in list(diagnostics):
+            if uid not in st["pending"]:
+                diagnostics.pop(uid, None)
     return ready
 
 
@@ -1086,6 +1112,8 @@ def main():
         return p.get("lastLocation") or "a game"
 
     sent = 0
+    announcement_reasons = Counter()
+    announcement_diagnostics = {}  # transient only; never changes persisted session state
     state_lock = threading.Lock()
 
     def _announce_uids(uids, lookup_map, ts_now):
@@ -1107,8 +1135,16 @@ def main():
             g_name = _game_name_for(p)
             log(f"announcing {uid} ({g_name or target_game_name}, server id {'yes' if p.get('gameId') else 'no'})")
             sent_ok, _ = post_webhook(webhook, build_payload(uid, names.get(uid, {}), p, cfg, joined_at, thumb, game_name=g_name), args.dry_run)
+            log("announcement_result " + json.dumps({
+                "notifier": label, "userId": uid,
+                **announcement_diagnostics.get(uid, {"reason": "unknown"}),
+                "pendingAgeSeconds": round(max(0, ts_now - joined_at), 3),
+                "deliveryAccepted": bool(sent_ok), "dryRun": bool(args.dry_run),
+            }, sort_keys=True))
             if sent_ok:
                 st["pending"].pop(uid, None)
+                detail = announcement_diagnostics.pop(uid, {})
+                announcement_reasons[detail.get("reason", "unknown")] += 1
                 sent += 1
 
     start = time.time()
@@ -1138,7 +1174,8 @@ def main():
                     }
                     if not ready_b:
                         return
-                    uids_now = detect(st, ready_b, now_b, seeded=True, grace=args.grace, wait_for_job=args.wait_for_job, prune=False)
+                    uids_now = detect(st, ready_b, now_b, seeded=True, grace=args.grace, wait_for_job=args.wait_for_job, prune=False,
+                                      diagnostics=announcement_diagnostics)
                     if uids_now:
                         announced_in_sweep.update(uids_now)
                         _announce_uids(uids_now, ready_b, now_b)
@@ -1171,6 +1208,7 @@ def main():
                         args.wait_for_job,
                         immediate_no_job=poll_cache.get("unseeable_job"),
                         prune=True,
+                        diagnostics=announcement_diagnostics,
                     )
                     ready = [u for u in ready if u not in announced_in_sweep]
                     if not seeded and (complete or time.time() - start >= SEED_MAX_WAIT):
@@ -1203,7 +1241,9 @@ def main():
           f"state at start: {state_note} | "
           f"rate-limited accounts {limited}, disabled accounts {dead} of {len(accounts)} in pool | "
           f"presence requests {total_req} in {time.time()-start:.0f}s, "
-          f"429s {n429}, retry-after {waits[0] if waits else '-'}..{waits[-1] if waits else '-'}s")
+          f"429s {n429}, retry-after {waits[0] if waits else '-'}..{waits[-1] if waits else '-'}s | "
+          f"announcement reasons {json.dumps(dict(announcement_reasons), sort_keys=True)} "
+          f"(dry_run={args.dry_run})")
     return 0 if good_polls else 1
 
 

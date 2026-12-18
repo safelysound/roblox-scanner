@@ -1,4 +1,9 @@
-# Roblox Tracker — `Official Group` / `Video Stars` / `Developers` → `The Hollow`
+# Roblox Tracker — `Official Group` / `Video Stars` / `Developers`
+
+> **Operations:** See [the operations guide](docs/operations.md) for event lifecycle,
+> pause semantics, offline tests, and health checks. The current event is defined
+> in [`config/trackers.yaml`](config/trackers.yaml). Historical event names and
+> architecture descriptions below may not match the current deployment.
 
 One config, one scanner, three trackers. Detects who is playing [The Hollow (116463962153167)](https://www.roblox.com/games/116463962153167/The-Hollow) and keeps one Discord embed per tracker up to date, editing the same message every ~5 minutes. Runs entirely on GitHub Actions (free for public repos).
 
