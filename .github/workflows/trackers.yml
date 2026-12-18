@@ -51,6 +51,7 @@ jobs:
       notify: ${{ steps.plan.outputs.notify }}
     steps:
       - uses: actions/checkout@v7
+        timeout-minutes: 1
 
       - name: Plan
         id: plan
@@ -142,6 +143,7 @@ jobs:
         include: ${{ fromJSON(needs.plan.outputs.scan) }}
     steps:
       - uses: actions/checkout@v7
+        timeout-minutes: 1
 
       - uses: actions/setup-python@v7
         with:
@@ -214,6 +216,7 @@ jobs:
         include: ${{ fromJSON(needs.plan.outputs.scan_trackers) }}
     steps:
       - uses: actions/checkout@v7
+        timeout-minutes: 1
         with:
           fetch-depth: 0
 
@@ -260,9 +263,9 @@ jobs:
         run: |
           mkdir -p state
           BR="tracker-display-${TRACKER}"
-          REF=$(git ls-remote origin "refs/heads/$BR")
+          REF=$(timeout --kill-after=2s 10s git ls-remote origin "refs/heads/$BR")
           if [ -n "$REF" ]; then
-            git fetch --depth=1 origin "$BR"
+            timeout --kill-after=2s 10s git fetch --depth=1 origin "$BR"
             git show FETCH_HEAD:sessions.json > "state/display-${TRACKER}.json"
           else
             echo '{}' > "state/display-${TRACKER}.json"
@@ -288,7 +291,7 @@ jobs:
             exit 0
           fi
           # Pull the latest message ID list from origin/main before syncing so queued runs never miss overflow IDs
-          git fetch origin main 2>/dev/null && git checkout origin/main -- "$MSG_FILE" 2>/dev/null || true
+          timeout --kill-after=2s 10s git fetch origin main 2>/dev/null && git checkout origin/main -- "$MSG_FILE" 2>/dev/null || true
           python discord_updater.py "$RESULTS" --webhook "$WEBHOOK" --message-id-file "$MSG_FILE" \
             --title "$TITLE" --color "$COLOR" --emoji "$EMOJI" \
             --session-state-file "state/display-${TRACKER}.json"
@@ -309,16 +312,16 @@ jobs:
           git -C "$TMP" config user.name "github-actions[bot]"
           git -C "$TMP" config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           if [ -n "$AUTH" ]; then git -C "$TMP" config http.https://github.com/.extraheader "$AUTH"; fi
-          REF=$(git -C "$TMP" ls-remote "$REMOTE" "refs/heads/$BR")
+          REF=$(timeout --kill-after=2s 10s git -C "$TMP" ls-remote "$REMOTE" "refs/heads/$BR")
           if [ -n "$REF" ]; then
-            git -C "$TMP" fetch --depth=1 "$REMOTE" "$BR"
+            timeout --kill-after=2s 10s git -C "$TMP" fetch --depth=1 "$REMOTE" "$BR"
             git -C "$TMP" checkout -B "$BR" FETCH_HEAD
           fi
           cp "$FILE" "$TMP/sessions.json"
           git -C "$TMP" add sessions.json
           if git -C "$TMP" diff --cached --quiet; then exit 0; fi
           git -C "$TMP" commit -qm "Update $TRACKER display detection times"
-          git -C "$TMP" push "$REMOTE" "HEAD:refs/heads/$BR"
+          timeout --kill-after=2s 10s git -C "$TMP" push "$REMOTE" "HEAD:refs/heads/$BR"
 
       # Only on main: a run on any other branch must never push to main.
       - name: Persist Discord message id
@@ -333,7 +336,7 @@ jobs:
           if [ ! -f "$MSG_FILE" ]; then exit 0; fi
           cp "$MSG_FILE" /tmp/updated_msg_ids.txt
           for attempt in 1 2 3 4 5; do
-            git fetch origin main && git checkout -B main origin/main || { sleep $((attempt * 2)); continue; }
+            timeout --kill-after=2s 10s git fetch origin main && git checkout -B main origin/main || { sleep $((attempt * 2)); continue; }
             cp /tmp/updated_msg_ids.txt "$MSG_FILE"
             git add "$MSG_FILE"
             if git diff --staged --quiet; then
@@ -341,7 +344,7 @@ jobs:
               exit 0
             fi
             git commit -m "chore: update $ID message ids [skip ci]"
-            if git push origin HEAD:main; then exit 0; fi
+            if timeout --kill-after=2s 10s git push origin HEAD:main; then exit 0; fi
             sleep $((attempt * 2))
           done
           echo "::warning::Could not push the updated $ID message ids; the next run will resync"
@@ -365,6 +368,7 @@ jobs:
         include: ${{ fromJSON(needs.plan.outputs.scan_trackers) }}
     steps:
       - uses: actions/checkout@v7
+        timeout-minutes: 1
 
       - uses: actions/setup-python@v7
         with:
@@ -435,11 +439,11 @@ jobs:
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
             if [ -n "$AUTH" ]; then git config http.https://github.com/.extraheader "$AUTH"; fi
-            if git fetch -q --depth=1 "$REMOTE" "refs/heads/${BR}" 2>/dev/null && git show FETCH_HEAD:routes.json > old.json 2>/dev/null; then :; else echo '{}' > old.json; fi
+            if timeout --kill-after=2s 10s git fetch -q --depth=1 "$REMOTE" "refs/heads/${BR}" 2>/dev/null && git show FETCH_HEAD:routes.json > old.json 2>/dev/null; then :; else echo '{}' > old.json; fi
             python3 -c "import json; o=json.load(open('old.json')); o.update(json.load(open('$GITHUB_WORKSPACE/follow_routes.json'))); json.dump(o, open('routes.json','w'), indent=0)"
             git add routes.json
             git commit -q -m "follow routes: $TRACKER $(date -u +%Y-%m-%dT%H:%M:%SZ)"
-            if git push -q --force "$REMOTE" "HEAD:refs/heads/${BR}"; then cd "$GITHUB_WORKSPACE"; exit 0; fi
+            if timeout --kill-after=2s 10s git push -q --force "$REMOTE" "HEAD:refs/heads/${BR}"; then cd "$GITHUB_WORKSPACE"; exit 0; fi
             cd "$GITHUB_WORKSPACE"; sleep $((attempt * 2))
           done
           echo '::warning::could not publish follow routes after 4 attempts'
@@ -465,6 +469,7 @@ jobs:
         include: ${{ fromJSON(needs.plan.outputs.notify) }}
     steps:
       - uses: actions/checkout@v7
+        timeout-minutes: 1
 
       - name: Ensure Python dependencies
         run: python3 -c "import requests, yaml" 2>/dev/null || pip3 install --quiet --break-system-packages -r requirements.txt
@@ -475,49 +480,20 @@ jobs:
           TRACKER: ${{ matrix.id }}
         run: |
           BR="follow-routes-${TRACKER}"
-          if git fetch -q --depth=1 origin "refs/heads/${BR}" 2>/dev/null && git show FETCH_HEAD:routes.json > "$GITHUB_WORKSPACE/follow_routes_in.json" 2>/dev/null; then
+          if timeout --kill-after=2s 10s git fetch -q --depth=1 origin "refs/heads/${BR}" 2>/dev/null && git show FETCH_HEAD:routes.json > "$GITHUB_WORKSPACE/follow_routes_in.json" 2>/dev/null; then
             echo "FOLLOW_ROUTES_FILE=$GITHUB_WORKSPACE/follow_routes_in.json" >> "$GITHUB_ENV"
             echo "Loaded follow routes from ${BR}"
           else
-            echo "No follow routes branch yet; relying on the hourly follow-list refresh"
+            echo "::warning::Follow routes unavailable or absent; relying on the hourly follow-list refresh"
           fi
 
       - name: Load notifier state
+        id: notifier_state
         if: ${{ inputs.notifier_mode != 'test' }}
         env:
           ID: ${{ matrix.id }}
           STATE_KEY: ${{ matrix.stateKey }}
-        run: |
-          BR="notifier-state-${STATE_KEY}"
-          LEGACY_BR="notifier-state-${ID}"
-          mkdir -p state
-          STATUS=unknown
-          for attempt in 1 2 3; do
-            rc=0
-            git ls-remote --exit-code --heads origin "$BR" >/dev/null 2>&1 || rc=$?
-            if [ "$rc" -eq 0 ]; then STATUS=present; break; fi
-            if [ "$rc" -eq 2 ]; then STATUS=absent; break; fi
-            sleep $((attempt * 2))
-          done
-          case "$STATUS" in
-            present)
-              git fetch -q --depth=1 origin "refs/heads/${BR}:refs/remotes/origin/${BR}"
-              git show "origin/${BR}:notifier_${STATE_KEY}.json" > "state/notifier_${STATE_KEY}.json"
-              echo "Loaded state from branch ${BR}"
-              ;;
-            absent)
-              if [ "$STATE_KEY" != "$ID" ] && git ls-remote --exit-code --heads origin "$LEGACY_BR" >/dev/null 2>&1; then
-                git fetch -q --depth=1 origin "refs/heads/${LEGACY_BR}:refs/remotes/origin/${LEGACY_BR}"
-                git show "origin/${LEGACY_BR}:notifier_${ID}.json" > "state/notifier_${STATE_KEY}.json"
-                echo "Migrated initial shard state from legacy branch ${LEGACY_BR}"
-              else
-                echo "No state branch yet (first run): current target-game players will be recorded silently"
-              fi
-              ;;
-            *)
-              echo "::warning::could not reach the remote to load $STATE_KEY state; starting fresh (silent reseed)"
-              ;;
-          esac
+        run: timeout --kill-after=2s 45s bash scripts/load_notifier_state.sh
 
       - name: Watch ${{ matrix.stateKey }}
         env:
@@ -562,7 +538,7 @@ jobs:
           python3 join_notifier.py --notifier "$NOTIFIER" "${ARGS[@]}"
 
       - name: Persist notifier state
-        if: ${{ always() && inputs.notifier_mode == 'live' && github.ref == 'refs/heads/main' }}
+        if: ${{ always() && steps.notifier_state.outputs.safe_to_persist == 'true' && inputs.notifier_mode == 'live' && github.ref == 'refs/heads/main' }}
         continue-on-error: true
         env:
           ID: ${{ matrix.id }}
@@ -586,7 +562,8 @@ jobs:
           git add "notifier_${STATE_KEY}.json"
           git commit -q -m "notifier state: $STATE_KEY $(date -u +%Y-%m-%dT%H:%M:%SZ)"
           for attempt in 1 2 3 4; do
-            if git push -q --force "$REMOTE" "HEAD:refs/heads/${BR}"; then exit 0; fi
+            if timeout --kill-after=2s 10s git push -q --force "$REMOTE" "HEAD:refs/heads/${BR}"; then exit 0; fi
             sleep $((attempt * 2))
           done
           echo "::warning::Could not push $STATE_KEY notifier state after 4 attempts"
+          exit 1
