@@ -5,6 +5,7 @@
 # Additional event watch targets explicitly supplied by the user:
 # Disparity (17740366), BlueShotss (2848652655); not inferred group Developer roles.
 # Remove this file when the event ends.
+# EndlessSwagger (180358286): Developer classification explicitly confirmed by the user.
 574038
 885530
 932083
@@ -65,6 +66,7 @@
 139859423
 169231774
 178596165
+180358286
 189239279
 198372059
 210231230

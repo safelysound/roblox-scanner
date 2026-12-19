@@ -1,6 +1,6 @@
 # Valiant members awaiting manual classification
 
-All 77 non-staff-labelled members from the source snapshot are included, including nine already covered by Developer lists. Existing coverage is not independent verification of event category. EndlessSwagger is included for review, not automatically moved.
+All 77 non-staff-labelled members from the source snapshot are included, including nine already covered by Developer lists. Existing coverage is not independent verification of event category. EndlessSwagger is now user-confirmed as Developer and marked resolved below; 76 members remain unresolved.
 
 Fill Decision with Admin, Developer, Both, Neither, or Unresolved, and add an authoritative evidence URL/note. Do not put credentials or private contact information here. Changes to this review table do not update production configuration automatically.
 
@@ -43,7 +43,7 @@ The Valiant Admin source is restricted to Roblox Staff on this branch. The origi
 | [green271](https://www.roblox.com/users/66822893/profile) | 66822893 | Valiant Tester | Permanent | Unresolved |  |
 | [Clapeth](https://www.roblox.com/users/117480069/profile) | 117480069 | Valiant Tester | None | Unresolved |  |
 | [Abcreator](https://www.roblox.com/users/170262799/profile) | 170262799 | Valiant Tester | None | Unresolved |  |
-| [EndlessSwagger](https://www.roblox.com/users/180358286/profile) | 180358286 | Valiant Tester | None | Unresolved | Contact reportedly classifies as Developer; confirmation needed |
+| [EndlessSwagger](https://www.roblox.com/users/180358286/profile) | 180358286 | Valiant Tester | Temporary event (pending merge) | Developer | Explicitly confirmed by the user; not independently event-verified |
 | [OtherworldRue](https://www.roblox.com/users/20267207/profile) | 20267207 | Valiant Tester | None | Unresolved |  |
 | [NotOova](https://www.roblox.com/users/1412042797/profile) | 1412042797 | Valiant Tester | None | Unresolved |  |
 | [NullWitt](https://www.roblox.com/users/2839272425/profile) | 2839272425 | Valiant Tester | None | Unresolved |  |

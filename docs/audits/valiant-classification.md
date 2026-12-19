@@ -55,7 +55,7 @@ At audit time all members qualified for Admin through the broad Valiant source. 
 | [green271](https://www.roblox.com/users/66822893/profile) | 66822893 | Valiant Tester | Permanent | Developer roster / event category unverified |
 | [Clapeth](https://www.roblox.com/users/117480069/profile) | 117480069 | Valiant Tester | None | QA / unverified |
 | [Abcreator](https://www.roblox.com/users/170262799/profile) | 170262799 | Valiant Tester | None | QA / unverified |
-| [EndlessSwagger](https://www.roblox.com/users/180358286/profile) | 180358286 | Valiant Tester | None | QA / unverified |
+| [EndlessSwagger](https://www.roblox.com/users/180358286/profile) | 180358286 | Valiant Tester | Temporary event (pending merge) | Developer / user-confirmed |
 | [OtherworldRue](https://www.roblox.com/users/20267207/profile) | 20267207 | Valiant Tester | None | QA / unverified |
 | [NotOova](https://www.roblox.com/users/1412042797/profile) | 1412042797 | Valiant Tester | None | QA / unverified |
 | [NullWitt](https://www.roblox.com/users/2839272425/profile) | 2839272425 | Valiant Tester | None | QA / unverified |
@@ -100,11 +100,13 @@ At audit time all members qualified for Admin through the broad Valiant source. 
 
 ## Summary
 
-- QA / unverified: **68**
+- QA / unverified: **67**
 - Staff-labelled / Admin candidate: **3**
 - Developer roster / event category unverified: **9**
 
-EndlessSwagger (180358286) is a Valiant Tester and is not in either current developer file. The user reports a contact classifies him as Developer; that is a useful lead, not independently verified event evidence. His previously inspected public memberships included Developer roles in other groups, which supports development involvement, but does not by itself establish the Giftsplosion participant label.
+EndlessSwagger (180358286) is a Valiant Tester whose Developer classification was explicitly confirmed by the user after the initial audit. He is added to the temporary event Developer roster on this branch, pending merge. This confirmation is user-supplied, not independent verification of an official event roster.
+
+- Developer / user-confirmed: **1**
 
 ## Next evidence needed
 
