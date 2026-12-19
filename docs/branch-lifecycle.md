@@ -52,3 +52,21 @@ The active session branch and all runtime/watchlist branches were preserved.
 Production code, configuration, polling, pacing, and state contents were not
 changed. This document does not guarantee a future branch is safe to delete;
 repeat the checks at cleanup time.
+
+### Subsequent maintenance pass
+
+Removed the following remote development references after verifying each tip was
+fully contained in main, all associated PRs were merged, and no active runs were
+listed in the branch's latest 100 workflow runs. The active session branch
+`arena/902878fa-roblox-scanner` and all runtime/watchlist branches were preserved.
+
+| Branch | Last tip | PR |
+| --- | --- | --- |
+| `arena/8e0b4e16-roblox-scanner` | `ab1f1ed54b7a4c5210f9620d7e52140c2b6044e3` | #12 |
+| `arena/ffe292ce-roblox-scanner` | `ace6e81c2768606cf7505c3793f10ff0b99030e3` | #13 |
+| `arena/5b133f85-roblox-scanner` | `85e3dd13420546058b5cf293623d43c7e7ec4936` | #14 |
+| `arena/c1a5922f-roblox-scanner` | `f2cc3543bae4dbecd3eccf05362871d776c8afe9` | #15 |
+| `arena/00e1c06f-roblox-scanner` | `ed53ac4eef37889949d6d83750999cf77c319023` | #16 |
+
+Merged code and PR history remain available. No automatic deletion policy was
+enabled, and no runtime state contents were changed.
