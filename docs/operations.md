@@ -124,3 +124,49 @@ can use Checks annotations even when detailed log downloads are unavailable.
 Failed deliveries are logged but do not increment successful reason counts.
 Diagnostic details are transient; they do not change the persisted state schema,
 Discord payload, retry rules, grace window, or announcement eligibility.
+
+## Validated case: DevoidOfDebt / NeoNova56918
+
+This is a single end-to-end case, not a guarantee of detection or delivery for
+all historical arrivals.
+
+- The user observed DevoidOfDebt (`1984844849`) playing Giftsplosion with a Join
+  button while signed into following account NeoNova56918 (`10371342254`). They
+  confirmed the browser observation remained the same after the manual query.
+- [Manual diagnostic run 50425757197](https://github.com/safelysound/roblox-scanner/actions/runs/50425757197)
+  authenticated that viewer in existing slot `ROBLOSECURITY_10`. The user supplied
+  its safe JSON result because Actions log downloads were inaccessible from the
+  audit environment. It returned presence type 2, place/root place
+  `132335197074703`, universe `10787667405`, and serverVisible=true, without an
+  error. Browser and API therefore agreed in this comparison; do not label this
+  target hidden from that viewer.
+- A read-only production-state inspection found the target on the Admin roster,
+  routed to `ROBLOSECURITY_10` in `admin-5`, with a known server and matching game.
+  Its last observation was about 30 seconds before the manual query. No pending
+  announcement or deferred retry existed at inspection time. Those facts alone
+  would not prove delivery.
+- [Run 50408642365](https://github.com/safelysound/roblox-scanner/actions/runs/50408642365)
+  recorded an actual accepted announcement for that user at 2026-12-18 23:19:06 UTC
+  (5:19:06 PM America/Chicago). Reason: server_changed; pending age zero;
+  dryRun=false. The prior target-game observation was about 25 minutes earlier.
+  This is a new observed server, not proof of the exact Roblox join time.
+- The user supplied Discord screenshots showing the alert at 5:19 PM on December
+  18, with a join link matching the server in the inspected production state.
+  This independently confirms that this alert appeared in Discord.
+
+The history audit inspected 95 shard jobs spanning roughly eight hours. Only 41
+had newer per-user evidence notices; those notices omitted no records and showed
+one attempt for this target. Absence of other attempts is not proof that no prior
+alerts were sent, especially before evidence notices existed or in interrupted
+runs. No polling, privacy workaround, account additions, or alert-rule changes
+were justified by this case. No credentials, screenshots, or raw server IDs are
+included in this documentation.
+
+### Intake for a suspected missed alert
+
+Collect target user ID, approximate time/timezone, expected game, browser viewer
+username, visible game/Join status, and whether an alert is absent or merely late.
+Never request cookies or session exports. Check roster, shard health/state,
+viewer routing, per-user attempt evidence and delivery result separately. Use the
+manual visibility diagnostic only when needed, with a near-simultaneous browser
+observation; it consumes shared API/runner capacity. See `visibility-probe.md`.
