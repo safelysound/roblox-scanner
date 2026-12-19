@@ -29,8 +29,9 @@ trackers:
     name: Admin Tracker
     groupId: 1200769
     groupSources:
-      - groupId: 3055661   # Valiant Community QA Team — all members
+      - groupId: 3055661   # Valiant: explicit staff role only; QA members await review
         minRank: 1
+        roles: ["Roblox Staff"]
     shards: 3
     color: "#305778"
     emoji: "<:roblox:1551329066337050754>"
