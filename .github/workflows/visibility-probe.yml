@@ -1,0 +1,60 @@
+name: Manual same-viewer visibility probe
+on:
+  workflow_dispatch:
+    inputs:
+      viewer:
+        description: Exact pool account username
+        required: true
+        default: NeoNova56918
+        type: string
+      user_id:
+        description: Target Roblox user ID (one target only)
+        required: true
+        default: '1984844849'
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: manual-visibility-probe
+  cancel-in-progress: false
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v7
+        timeout-minutes: 1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.11'
+      - name: Install diagnostic dependency
+        run: python -m pip install requests
+      - name: Query as selected viewer (no retries or mutations)
+        env:
+          VIEWER: ${{ inputs.viewer }}
+          TARGET: ${{ inputs.user_id }}
+          ROBLOX_COOKIE: ${{ secrets.ROBLOX_COOKIE }}
+          ROBLOSECURITY: ${{ secrets.ROBLOSECURITY }}
+          ROBLOSECURITY_1: ${{ secrets.ROBLOSECURITY_1 }}
+          ROBLOSECURITY_2: ${{ secrets.ROBLOSECURITY_2 }}
+          ROBLOSECURITY_3: ${{ secrets.ROBLOSECURITY_3 }}
+          ROBLOSECURITY_4: ${{ secrets.ROBLOSECURITY_4 }}
+          ROBLOSECURITY_5: ${{ secrets.ROBLOSECURITY_5 }}
+          ROBLOSECURITY_6: ${{ secrets.ROBLOSECURITY_6 }}
+          ROBLOSECURITY_7: ${{ secrets.ROBLOSECURITY_7 }}
+          ROBLOSECURITY_8: ${{ secrets.ROBLOSECURITY_8 }}
+          ROBLOSECURITY_9: ${{ secrets.ROBLOSECURITY_9 }}
+          ROBLOSECURITY_10: ${{ secrets.ROBLOSECURITY_10 }}
+          ROBLOSECURITY_11: ${{ secrets.ROBLOSECURITY_11 }}
+          ROBLOSECURITY_12: ${{ secrets.ROBLOSECURITY_12 }}
+          ROBLOSECURITY_13: ${{ secrets.ROBLOSECURITY_13 }}
+          ROBLOSECURITY_14: ${{ secrets.ROBLOSECURITY_14 }}
+          ROBLOSECURITY_15: ${{ secrets.ROBLOSECURITY_15 }}
+          ROBLOSECURITY_16: ${{ secrets.ROBLOSECURITY_16 }}
+          ROBLOSECURITY_17: ${{ secrets.ROBLOSECURITY_17 }}
+          ROBLOSECURITY_18: ${{ secrets.ROBLOSECURITY_18 }}
+          ROBLOSECURITY_19: ${{ secrets.ROBLOSECURITY_19 }}
+          ROBLOSECURITY_20: ${{ secrets.ROBLOSECURITY_20 }}
+        run: python visibility_probe.py --viewer "$VIEWER" --user "$TARGET"
