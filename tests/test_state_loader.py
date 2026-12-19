@@ -22,6 +22,10 @@ args=sys.argv[1:]
 with open('calls','a') as f: f.write(json.dumps(args)+'\\n')
 if args[0]=='ls-remote':
     sys.exit(int(os.environ['LEGACY_RC'] if args[-1].endswith('state-admin') else os.environ['CURRENT']))
+if os.environ['FAIL']==args[0]+'_once':
+    from pathlib import Path
+    marker=Path('failed_once')
+    if not marker.exists(): marker.touch(); sys.exit(128)
 if args[0]==os.environ['FAIL']:sys.exit(128)
 if args[0]=='show':print(os.environ['PAYLOAD'])
 ''')
@@ -83,3 +87,10 @@ if args[0]=='show':print(os.environ['PAYLOAD'])
         self.assertIn('10s git push', persist['run'])
         checkout = next(s for s in steps if s.get('uses','').startswith('actions/checkout'))
         self.assertEqual(checkout['timeout-minutes'], 1)
+
+    def test_transient_fetch_recovers_before_authorizing_persistence(self):
+        result, output, state, calls = self.run_loader(fail='fetch_once')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('safe_to_persist=true', output)
+        self.assertEqual(json.loads(state), {})
+        self.assertEqual(sum(json.loads(line)[0] == 'fetch' for line in calls.splitlines()), 2)

@@ -105,3 +105,40 @@ cover timeout wiring and the persistence gate. All 105 tests pass locally. Actua
 GNU timeout execution bounds command runtime; tests simulate its timeout exit code
 without introducing long sleeps. Live recovery under a real GitHub outage remains
 unverified. No workflow was dispatched for testing and no intentional alerts sent.
+
+## Follow-up: bounded read retry (maintenance branch)
+
+Recent failure emails included checkout timeouts, unavailable notifier state, and
+tracker timestamp read/write timeouts. A workflow failure can originate outside
+the live notifier matrix; do not equate it with all tracking being down.
+
+Standalone Git reads now use `scripts/retry_git_read.sh`: up to two attempts of
+four seconds each with a half-second kill grace, no backoff sleep. The total
+network execution allowance is at most nine seconds (plus local process/file
+handling), compared with the prior ten seconds plus two-second kill grace. The
+45-second state-loader outer limit is unchanged. Successful reads use one request;
+recovery consumes one additional request only after a qualifying failure. A
+shorter per-attempt deadline may reject a slow healthy read: live improvement is
+not guaranteed and needs comparison after deployment.
+
+Only fetch and ls-remote (optionally with -C) are accepted. Exit 2 returns immediately
+so confirmed absence remains distinct. Timeout/kill/Git fatal exits 124/137/128
+permit one retry; other errors return immediately. Git exit 128 includes permanent
+errors as well as transport failures, so this is a bounded best-effort retry, not
+reliable transport-error classification. Failed-attempt stdout is discarded to
+avoid mixing partial reference data into successful output; stderr is preserved.
+
+Applied to current/legacy notifier state probes/fetches, optional notifier route
+loading, tracker timestamp loading, timestamp persistence's read-before-write,
+and the best-effort message-ID refresh. Reads already inside write retry loops
+are unchanged to avoid retry multiplication. Push behavior is unchanged, including
+explicit timestamp-push failures. Checkout retains its one-minute limit and the
+action's existing internal retry behavior; another checkout retry is not added.
+Therefore this change will not eliminate all failure emails. Notification settings,
+job failure visibility, production polling and alert decisions remain unchanged.
+
+Offline validation: all 124 tests pass, including retry exhaustion, immediate
+absence, fatal/timeout recovery, argument preservation, failed-output isolation,
+write-command rejection, and actual state-loader recovery before persistence is
+authorized. Existing tests still confirm permanent load failures cannot authorize
+saving. No live test runs were dispatched or settings changed in this follow-up.

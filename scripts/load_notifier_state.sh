@@ -2,13 +2,14 @@
 # Caller bounds the whole script; individual network operations have shorter caps.
 set -euo pipefail
 : "${STATE_KEY:?}" "${ID:?}" "${GITHUB_OUTPUT:?}"
+READ_GIT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/retry_git_read.sh"
 mkdir -p state
 FILE="state/notifier_${STATE_KEY}.json"
 rm -f "$FILE" "$FILE.tmp"
 trap 'rm -f "$FILE.tmp"' EXIT
 probe() {
   local rc=0
-  timeout --kill-after=2s 10s git ls-remote --exit-code --heads origin "refs/heads/$1" >/dev/null || rc=$?
+  bash "$READ_GIT" ls-remote --exit-code --heads origin "refs/heads/$1" >/dev/null || rc=$?
   case "$rc" in
     0) return 0 ;;
     2) return 2 ;;
@@ -16,7 +17,7 @@ probe() {
   esac
 }
 load() {
-  timeout --kill-after=2s 10s git fetch -q --depth=1 origin "refs/heads/$1"
+  bash "$READ_GIT" fetch -q --depth=1 origin "refs/heads/$1"
   git show "FETCH_HEAD:$2" > "$FILE.tmp"
   python3 -c 'import json,sys; s=json.load(open(sys.argv[1])); assert isinstance(s,dict)' "$FILE.tmp"
   mv "$FILE.tmp" "$FILE"

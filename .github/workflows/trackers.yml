@@ -263,9 +263,9 @@ jobs:
         run: |
           mkdir -p state
           BR="tracker-display-${TRACKER}"
-          REF=$(timeout --kill-after=2s 10s git ls-remote origin "refs/heads/$BR")
+          REF=$(bash "$GITHUB_WORKSPACE/scripts/retry_git_read.sh" ls-remote origin "refs/heads/$BR")
           if [ -n "$REF" ]; then
-            timeout --kill-after=2s 10s git fetch --depth=1 origin "$BR"
+            bash "$GITHUB_WORKSPACE/scripts/retry_git_read.sh" fetch --depth=1 origin "$BR"
             git show FETCH_HEAD:sessions.json > "state/display-${TRACKER}.json"
           else
             echo '{}' > "state/display-${TRACKER}.json"
@@ -291,7 +291,7 @@ jobs:
             exit 0
           fi
           # Pull the latest message ID list from origin/main before syncing so queued runs never miss overflow IDs
-          timeout --kill-after=2s 10s git fetch origin main 2>/dev/null && git checkout origin/main -- "$MSG_FILE" 2>/dev/null || true
+          bash "$GITHUB_WORKSPACE/scripts/retry_git_read.sh" fetch origin main 2>/dev/null && git checkout origin/main -- "$MSG_FILE" 2>/dev/null || true
           python discord_updater.py "$RESULTS" --webhook "$WEBHOOK" --message-id-file "$MSG_FILE" \
             --title "$TITLE" --color "$COLOR" --emoji "$EMOJI" \
             --session-state-file "state/display-${TRACKER}.json"
@@ -312,9 +312,9 @@ jobs:
           git -C "$TMP" config user.name "github-actions[bot]"
           git -C "$TMP" config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           if [ -n "$AUTH" ]; then git -C "$TMP" config http.https://github.com/.extraheader "$AUTH"; fi
-          REF=$(timeout --kill-after=2s 10s git -C "$TMP" ls-remote "$REMOTE" "refs/heads/$BR")
+          REF=$(bash "$GITHUB_WORKSPACE/scripts/retry_git_read.sh" -C "$TMP" ls-remote "$REMOTE" "refs/heads/$BR")
           if [ -n "$REF" ]; then
-            timeout --kill-after=2s 10s git -C "$TMP" fetch --depth=1 "$REMOTE" "$BR"
+            bash "$GITHUB_WORKSPACE/scripts/retry_git_read.sh" -C "$TMP" fetch --depth=1 "$REMOTE" "$BR"
             git -C "$TMP" checkout -B "$BR" FETCH_HEAD
           fi
           cp "$FILE" "$TMP/sessions.json"
@@ -480,7 +480,7 @@ jobs:
           TRACKER: ${{ matrix.id }}
         run: |
           BR="follow-routes-${TRACKER}"
-          if timeout --kill-after=2s 10s git fetch -q --depth=1 origin "refs/heads/${BR}" 2>/dev/null && git show FETCH_HEAD:routes.json > "$GITHUB_WORKSPACE/follow_routes_in.json" 2>/dev/null; then
+          if bash "$GITHUB_WORKSPACE/scripts/retry_git_read.sh" fetch -q --depth=1 origin "refs/heads/${BR}" 2>/dev/null && git show FETCH_HEAD:routes.json > "$GITHUB_WORKSPACE/follow_routes_in.json" 2>/dev/null; then
             echo "FOLLOW_ROUTES_FILE=$GITHUB_WORKSPACE/follow_routes_in.json" >> "$GITHUB_ENV"
             echo "Loaded follow routes from ${BR}"
           else
